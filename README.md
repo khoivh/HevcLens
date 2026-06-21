@@ -1,2 +1,310 @@
 # HevcLens
-Browser-based HEVC viewer powered by FFmpeg WebAssembly.
+
+**HevcLens** is a browser-based HEVC/H.265 viewer for fragmented HLS streams and direct MP4 files. It decodes HEVC entirely on the client with FFmpeg WebAssembly and renders raw YUV frames through WebGL—no server-side transcoding is required.
+
+> Browsers do not need native HEVC playback support. HevcLens does not pass H.265 to an HTML `<video>` element; it performs software decoding inside `ffmpeg.wasm` and draws the decoded frames on a WebGL canvas.
+
+## Features
+
+- Plays live **HLS with fragmented MP4 (fMP4)** segments.
+- Opens direct **HEVC MP4** URLs using bounded HTTP Range requests.
+- Supports `hvc1` and `hev1` HEVC video tracks.
+- Seeks direct MP4 files by absolute time and resumes from the preceding random-access point (RAP).
+- Decodes at the source resolution and targets **25 FPS**.
+- Renders YUV420p directly with WebGL shaders, avoiding a full JavaScript RGBA conversion.
+- Keeps a one-segment queue for low-latency live playback.
+- Rotates the FFmpeg worker after 100 decoded GOPs to release WebAssembly heap memory.
+- Reloads FFmpeg and retries the current MP4 GOP once after a fatal WASM memory error.
+- Runs without npm packages, a build step, or server-side media processing.
+
+## Supported Inputs
+
+### HLS
+
+HevcLens supports master or media playlists containing HEVC in fragmented MP4:
+
+- `index.m3u8` master or media playlist
+- `#EXT-X-MAP` initialization segment
+- fMP4 media segments
+- HEVC/H.265 video
+
+MPEG-TS HLS is not supported by the current pipeline.
+
+### Direct MP4
+
+Direct MP4 playback expects:
+
+- An `.mp4` URL reachable by the browser
+- An HEVC track identified as `hvc1` or `hev1`
+- HTTP `HEAD` support with a valid `Content-Length`
+- HTTP byte-range support returning `206 Partial Content`
+- A fast-start MP4 layout (`moov` metadata near the beginning) for quick startup
+
+## Technology Stack
+
+| Technology | Purpose |
+| --- | --- |
+| JavaScript ES modules | Application structure and playback orchestration |
+| `ffmpeg.wasm` 0.12.9 | Client-side HEVC demuxing and software decoding |
+| FFmpeg 5.1.4 core | HEVC decoding to raw YUV420p frames |
+| MP4Box.js 2.3.0 | Incremental MP4 parsing, HEVC sample extraction, and RAP seeking |
+| WebAssembly | Runs the FFmpeg decoder inside the browser |
+| WebGL | Uploads Y, U, and V planes and converts YUV to RGB in a fragment shader |
+| Python `http.server` | Development server with the required MIME types and isolation headers |
+| Node.js test runner | Dependency-free unit and architecture tests |
+
+## How It Works
+
+HevcLens uses a different input pipeline for live HLS and direct MP4. Both pipelines converge on the same FFmpeg decoder and WebGL renderer.
+
+### HLS fMP4 Pipeline
+
+```text
+Master/media playlist
+        ↓
+Resolve media playlist
+        ↓
+Fetch EXT-X-MAP init segment + newest fMP4 segment
+        ↓
+Combine init + media segment in ffmpeg.wasm MEMFS
+        ↓
+FFmpeg: HEVC → YUV420p raw frames
+        ↓
+One-segment decoded queue
+        ↓
+WebGL Y/U/V textures → RGB canvas
+```
+
+For live playback, old playlist entries are ignored on startup. If multiple new segments arrive while decoding, HevcLens keeps the newest segment and drops stale queued work to reduce latency.
+
+### Direct MP4 Pipeline
+
+```text
+MP4 URL
+   ↓
+HEAD request → Content-Length
+   ↓
+8 MiB HTTP Range requests
+   ↓
+MP4Box incremental parsing
+   ↓
+Extract hvc1/hev1 samples at GOP boundaries
+   ↓
+Length-prefixed HEVC → Annex-B + VPS/SPS/PPS
+   ↓
+FFmpeg: HEVC → YUV420p raw frames
+   ↓
+WebGL Y/U/V textures → RGB canvas
+```
+
+Seeking recreates the MP4 parser, asks MP4Box for the nearest RAP at or before the requested time, and resumes Range fetching from the returned byte offset.
+
+### Memory Management
+
+A 50-frame 1080p GOP can produce roughly 148 MiB of raw YUV420p data. Repeated FFmpeg executions may grow or fragment the WebAssembly heap. HevcLens therefore:
+
+1. Keeps at most one decoded segment queued.
+2. Deletes temporary files from FFmpeg MEMFS after every decode.
+3. Recreates the FFmpeg worker after 100 successful GOPs.
+4. Retries one MP4 GOP after `out of memory` or `memory access out of bounds` failures.
+
+## Quick Start
+
+### Requirements
+
+- Python 3
+- A modern browser with WebAssembly, ES modules, and WebGL support
+- Node.js 18 or newer only if you want to run the tests
+
+### Run the Viewer
+
+Clone the repository and start the included server:
+
+```bash
+git clone https://github.com/<your-user>/hevclens.git
+cd hevclens
+python3 serve_h265.py
+```
+
+Open:
+
+```text
+http://localhost:8765/h265-camera-viewer.html
+```
+
+Paste either an HLS `.m3u8` URL or a direct `.mp4` URL into the input field, then select **Tải luồng**.
+
+For direct MP4 playback, enter an absolute number of seconds and select **Seek MP4** to restart playback from the nearest preceding RAP.
+
+## Media Server Requirements
+
+### Cross-Origin Requests
+
+If the HLS or MP4 source is hosted on another origin, that server must allow browser access. A typical response includes:
+
+```http
+Access-Control-Allow-Origin: *
+```
+
+Use a specific origin instead of `*` when credentials are required.
+
+### MP4 Range Requests
+
+The MP4 server must support:
+
+```http
+Accept-Ranges: bytes
+Content-Length: <file-size>
+```
+
+Range requests must return:
+
+```http
+HTTP/1.1 206 Partial Content
+Content-Range: bytes <start>-<end>/<file-size>
+```
+
+### Viewer Host Headers
+
+The included Python server sends:
+
+```http
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+Access-Control-Allow-Origin: *
+```
+
+It also serves `.wasm` as `application/wasm` and `.mjs` as `text/javascript`.
+
+When deploying with Nginx, Caddy, or another HTTP server, configure equivalent MIME types and headers.
+
+## Configuration
+
+Playback constants and asset locations are centralized in [`js/config.mjs`](js/config.mjs):
+
+| Option | Default | Description |
+| --- | ---: | --- |
+| `targetFps` | `25` | Target render/decode frame rate |
+| `maxQueueSegments` | `1` | Maximum decoded segments waiting to render |
+| `mp4RangeBytes` | `8 * 1024 * 1024` | Size of each direct MP4 Range request |
+| `mp4SegmentSeconds` | `2` | Fallback GOP duration used for MP4 extraction |
+| `maxFfmpegGops` | `100` | Successful GOPs before rotating the FFmpeg worker |
+| `ffmpegCorePath` | `/static/ffmpeg-st/` | Single-thread FFmpeg core location |
+| `mp4boxModuleUrl` | `/static/mp4box/mp4box.all.js?v=2.3.0` | MP4Box module location |
+
+## Project Structure
+
+```text
+hevclens/
+├── h265-camera-viewer.html     # Viewer markup and styles
+├── h265-viewer-utils.js        # HEVC, MP4, error, and decode helpers
+├── h265-yuv-webgl.js           # YUV420p WebGL renderer
+├── serve_h265.py               # Local development server
+├── js/
+│   ├── config.mjs              # Playback and asset configuration
+│   ├── ffmpeg-decoder.mjs      # FFmpeg worker lifecycle and decoding
+│   ├── hls-source.mjs          # HLS parsing and live segment producer
+│   ├── main.mjs                # Browser dependency wiring and boot
+│   ├── mp4-source.mjs          # MP4 Range, MP4Box, and seek pipeline
+│   ├── ui.mjs                  # DOM, status, controls, and logging
+│   └── viewer-app.mjs          # Playback state and source orchestration
+├── static/
+│   ├── ffmpeg/                 # ffmpeg.wasm browser wrapper
+│   ├── ffmpeg-st/              # Single-thread FFmpeg core and WASM
+│   └── mp4box/                 # MP4Box.js and its license
+├── tests/                      # Unit and architecture tests
+└── docs/plans/                 # Design and implementation notes
+```
+
+## Testing
+
+The test suite uses Node.js's built-in test runner and requires no dependency installation:
+
+```bash
+node --test tests/*.test.js tests/*.test.mjs
+```
+
+The tests cover:
+
+- HLS master/media playlist parsing
+- Gap segment handling
+- HEVC length-prefixed sample conversion to Annex-B
+- FFmpeg worker rotation and fatal-memory retry
+- MP4/seek architecture contracts
+- YUV420p frame sizing and WebGL shader behavior
+- Browser module and asset wiring
+
+## Performance Notes
+
+- HEVC decoding is performed in software and can consume significant CPU.
+- The active FFmpeg WASM core is approximately 31 MiB and may take time to load on the first visit.
+- 1080p decoding at 25 FPS depends heavily on the client CPU, stream bitrate, GOP size, and browser.
+- Direct MP4 Range requests reduce initial download size but do not eliminate the cost of software decoding.
+- Worker rotation can cause a short playback pause while the cached FFmpeg core is recreated.
+
+## Current Limitations
+
+- Video only; audio is not decoded or synchronized.
+- HLS input must use fragmented MP4, not MPEG-TS.
+- HEVC is decoded in software; hardware acceleration is not used.
+- Playback controls are intentionally minimal.
+- MP4 seeking restarts from a RAP and is not frame-accurate.
+- The viewer does not currently expose duration, timeline progress, playback speed, or pause/resume controls.
+- Mobile performance varies substantially by device and browser.
+
+## Troubleshooting
+
+### `Failed to fetch`
+
+Check that:
+
+- The media URL is reachable from the browser, not only from the server host.
+- The media server returns valid CORS headers.
+- An HTTPS page is not requesting an HTTP media URL.
+- Firewalls or private network policies are not blocking the camera address.
+
+### `Nginx must return HTTP 206`
+
+The direct MP4 endpoint does not support byte ranges. Enable Range requests and verify the response includes `Content-Range`.
+
+### `memory access out of bounds`
+
+HevcLens automatically reloads FFmpeg and retries one MP4 GOP. If the error repeats frequently, reduce the source resolution, frame rate, bitrate, or GOP size.
+
+### The viewer loads but no frame appears
+
+Confirm that:
+
+- The video codec is HEVC/H.265 and the MP4 track is `hvc1` or `hev1`.
+- HLS uses `#EXT-X-MAP` and fMP4 media segments.
+- The browser supports WebGL and WebAssembly.
+- The FFmpeg and MP4Box assets are available under `/static/`.
+
+### MP4 seek returns to the first frame
+
+Verify that the MP4 file contains valid sync samples and that the server honors the byte offset requested after `mp4box.seek()`.
+
+## Roadmap Ideas
+
+- Audio decode and A/V synchronization
+- Timeline and playback controls
+- Pause, resume, and playback speed
+- WebCodecs HEVC path when browser support is available
+- Adaptive frame dropping based on decode performance
+- Configurable worker rotation and Range sizes through the UI
+- Automated browser integration tests
+
+## Contributing
+
+Issues and pull requests are welcome. When changing playback behavior:
+
+1. Keep HLS and direct MP4 support working.
+2. Add or update focused tests.
+3. Run the complete test suite.
+4. Document new configuration and server requirements.
+
+## License
+
+This repository does not currently declare a project-level license. Add a root `LICENSE` file before publishing or accepting external contributions.
+
+Vendored dependencies retain their own licenses. The MP4Box.js license is available at [`static/mp4box/LICENSE`](static/mp4box/LICENSE). Review the applicable FFmpeg, ffmpeg.wasm, codec, and WebAssembly build licenses before redistribution.

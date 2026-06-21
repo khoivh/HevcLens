@@ -1,0 +1,65 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const read = relativePath => fs.readFileSync(path.join(root, relativePath), 'utf8');
+
+test('HTML loads compatibility libraries and one application module', () => {
+  const html = read('h265-camera-viewer.html');
+
+  assert.match(html, /<script src="\/h265-viewer-utils\.js\?v=20260621-1"><\/script>/);
+  assert.match(html, /<script src="\/h265-yuv-webgl\.js\?v=20260621-1"><\/script>/);
+  assert.match(html, /<script src="\/static\/ffmpeg\/ffmpeg\.js"><\/script>/);
+  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=20260621-1"><\/script>/);
+  assert.equal(html.includes('async function runLiveLoop'), false);
+});
+
+test('keeps playback constants unchanged in one config module', () => {
+  const config = read('js/config.mjs');
+
+  assert.match(config, /targetFps:\s*25/);
+  assert.match(config, /maxQueueSegments:\s*1/);
+  assert.match(config, /mp4RangeBytes:\s*8 \* 1024 \* 1024/);
+  assert.match(config, /mp4SegmentSeconds:\s*2/);
+  assert.match(config, /maxFfmpegGops:\s*100/);
+});
+
+test('isolates FFmpeg lifecycle and both decode paths', () => {
+  const decoder = read('js/ffmpeg-decoder.mjs');
+  const config = read('js/config.mjs');
+  const execCalls = decoder.match(/\.exec\(/g) || [];
+
+  assert.equal(execCalls.length, 1);
+  assert.match(config, /\/static\/ffmpeg-st\//);
+  assert.match(decoder, /\.terminate\(\)/);
+  assert.match(decoder, /buildDecodeArgs/);
+  assert.match(decoder, /buildHevcDecodeArgs/);
+  assert.match(decoder, /shouldRotateFfmpeg/);
+  assert.match(decoder, /isFfmpegMemoryError/);
+  assert.equal(decoder.includes('probeResolution'), false);
+});
+
+test('keeps HLS and direct MP4 producers separate', () => {
+  const hls = read('js/hls-source.mjs');
+  const mp4 = read('js/mp4-source.mjs');
+  const config = read('js/config.mjs');
+
+  assert.match(hls, /export class HlsSource/);
+  assert.match(mp4, /export class Mp4Source/);
+  assert.match(mp4, /rapAlignement:\s*false/);
+  assert.match(mp4, /mp4box\.seek\(startSeconds, true\)/);
+  assert.match(config, /\/static\/mp4box\/mp4box\.all\.js\?v=2\.3\.0/);
+});
+
+test('keeps MP4-only seek and source routing in the application', () => {
+  const html = read('h265-camera-viewer.html');
+  const app = read('js/viewer-app.mjs');
+
+  assert.match(html, /id="seekInput"/);
+  assert.match(html, /id="seekBtn"/);
+  assert.match(app, /detectSourceType/);
+  assert.match(app, /parseSeekSeconds/);
+  assert.match(app, /sourceType === 'mp4'/);
+});
