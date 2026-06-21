@@ -1,5 +1,6 @@
 import { VIEWER_CONFIG } from './config.mjs';
 import { FfmpegDecoder } from './ffmpeg-decoder.mjs';
+import { NativeMediaPlayer } from './native-media-player.mjs';
 import { ViewerUI } from './ui.mjs';
 import { ViewerApp } from './viewer-app.mjs';
 
@@ -60,6 +61,10 @@ window.addEventListener('load', () => {
     ui,
     decoder,
     renderer,
+    nativePlayer: new NativeMediaPlayer({
+      video: ui.nativeVideo,
+      HlsClass: globalThis.Hls,
+    }),
     utils,
     config: VIEWER_CONFIG,
     fetchImpl: window.fetch.bind(window),

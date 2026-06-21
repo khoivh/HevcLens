@@ -1,20 +1,37 @@
 import { HlsSource } from './hls-source.mjs';
 import { Mp4Source } from './mp4-source.mjs';
+import {
+  selectHlsPlaybackEngine,
+  selectMp4PlaybackEngine,
+} from './playback-routing.mjs';
 
 export class ViewerApp {
-  constructor({ ui, decoder, renderer, utils, config, fetchImpl, sleep }) {
+  constructor({
+    ui,
+    decoder,
+    renderer,
+    nativePlayer,
+    utils,
+    config,
+    fetchImpl,
+    sleep,
+    sourceFactory = null,
+  }) {
     this.ui = ui;
     this.decoder = decoder;
     this.renderer = renderer;
+    this.nativePlayer = nativePlayer;
     this.utils = utils;
     this.config = config;
     this.fetch = fetchImpl;
     this.sleep = sleep;
+    this.sourceFactory = sourceFactory;
     this.state = {
       running: false,
       stopped: false,
       activeSourceType: null,
       activeUrl: null,
+      activeEngine: null,
       restartRequest: null,
     };
   }
@@ -41,6 +58,7 @@ export class ViewerApp {
   stop() {
     this.state.restartRequest = null;
     this.state.stopped = true;
+    if (this.state.activeEngine === 'native') this.nativePlayer.stop();
     this.ui.setStatus('Đang dừng…', 'loading');
   }
 
@@ -49,6 +67,11 @@ export class ViewerApp {
 
     try {
       const seconds = this.utils.parseSeekSeconds(value);
+      if (this.state.activeEngine === 'native') {
+        this.nativePlayer.seek(seconds);
+        this.ui.setStatus('Native MP4 — seek ' + seconds + 's', 'ok');
+        return;
+      }
       this.state.restartRequest = { url: this.state.activeUrl, seconds };
       this.ui.seekButton.disabled = true;
       this.state.stopped = true;
@@ -73,6 +96,55 @@ export class ViewerApp {
 
     let sourceUrl = masterUrl;
     const source = this.createSource(sourceType);
+
+    if (sourceType === 'mp4') {
+      try {
+        const codec = await source.probeCodec(masterUrl);
+        const engine = selectMp4PlaybackEngine(codec);
+        if (engine === 'native') {
+          await this.runNativePlayback(masterUrl, sourceType, 'native', 'H264 ' + codec);
+          return;
+        }
+        if (engine === 'unsupported') {
+          throw new Error('Codec MP4 không được hỗ trợ: ' + codec);
+        }
+      } catch (error) {
+        if (this.state.stopped) {
+          this.cleanup();
+          return;
+        }
+        this.ui.log('Lỗi MP4: ' + error.message, 'error');
+        this.nativePlayer?.stop();
+        this.cleanup('Lỗi phát MP4', 'error');
+        return;
+      }
+    } else {
+      const hlsEngine = selectHlsPlaybackEngine({
+        hlsJsSupported: this.nativePlayer?.supportsHlsJs() || false,
+        nativeHlsSupported: this.nativePlayer?.supportsNativeHls() || false,
+      });
+      if (hlsEngine !== 'ffmpeg') {
+        try {
+          await this.runNativePlayback(masterUrl, sourceType, hlsEngine, 'H264 HLS');
+          return;
+        } catch (error) {
+          if (this.state.stopped) {
+            this.cleanup();
+            return;
+          }
+          this.nativePlayer.stop();
+          this.ui.log(
+            'Native HLS lỗi: ' + error.message + ' — fallback FFmpeg',
+            'warn',
+          );
+          this.ui.showCanvasOutput();
+          this.state.stopped = false;
+        }
+      }
+    }
+
+    this.state.activeEngine = 'ffmpeg';
+    this.ui.showCanvasOutput();
     if (sourceType === 'hls') {
       try {
         sourceUrl = await source.resolveMediaPlaylist(masterUrl);
@@ -87,7 +159,7 @@ export class ViewerApp {
     const stats = { droppedSegments: 0, completed: false, error: null };
     this.ui.log(
       'Pipeline ' + sourceType.toUpperCase() +
-      ': H265 → fMP4 → YUV420p → WebGL | ' + this.config.targetFps + ' fps',
+      ': FFmpeg → YUV420p → WebGL | ' + this.config.targetFps + ' fps',
     );
 
     const producer = (
@@ -140,6 +212,38 @@ export class ViewerApp {
     }
   }
 
+  async runNativePlayback(url, sourceType, engine, label) {
+    this.state.activeEngine = 'native';
+    this.ui.showNativeOutput();
+    this.ui.setStatus('Đang mở ' + label + ' bằng native player…', 'loading');
+    this.ui.log('Pipeline ' + sourceType.toUpperCase() + ': ' + label + ' → native video');
+
+    if (sourceType === 'mp4') {
+      await this.nativePlayer.playDirect(url);
+    } else {
+      await this.nativePlayer.playHls(url, engine);
+    }
+
+    this.ui.setStatus('Đang phát ' + label + ' bằng native player', 'ok');
+    while (
+      !this.state.stopped &&
+      !this.nativePlayer.isEnded() &&
+      !this.nativePlayer.getError?.()
+    ) {
+      await this.sleep(100);
+    }
+
+    const playbackError = this.nativePlayer.getError?.();
+    if (playbackError) throw playbackError;
+    const ended = this.nativePlayer.isEnded();
+    this.nativePlayer.stop();
+    if (sourceType === 'mp4' && ended) {
+      this.cleanup('Đã phát xong MP4', 'ok');
+    } else {
+      this.cleanup();
+    }
+  }
+
   createSource(sourceType) {
     const dependencies = {
       fetchImpl: this.fetch,
@@ -150,6 +254,7 @@ export class ViewerApp {
       sleep: this.sleep,
       isStopped: () => this.state.stopped,
     };
+    if (this.sourceFactory) return this.sourceFactory(sourceType, dependencies);
     return sourceType === 'mp4'
       ? new Mp4Source(dependencies)
       : new HlsSource(dependencies);
@@ -178,6 +283,7 @@ export class ViewerApp {
     this.state.stopped = false;
     this.state.activeSourceType = null;
     this.state.activeUrl = null;
+    this.state.activeEngine = null;
     this.ui.setPlaybackControls(false);
     this.ui.setStatus(text, state);
     this.ui.log('Stream dừng.');

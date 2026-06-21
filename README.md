@@ -1,32 +1,33 @@
 # HevcLens
 
-**HevcLens** is a browser-based HEVC/H.265 viewer for fragmented HLS streams and direct MP4 files. It decodes HEVC entirely on the client with FFmpeg WebAssembly and renders raw YUV frames through WebGL—no server-side transcoding is required.
+**HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 HLS or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available, while HEVC retains the FFmpeg WebAssembly and WebGL fallback—no server-side transcoding is required.
 
 > Browsers do not need native HEVC playback support. HevcLens does not pass H.265 to an HTML `<video>` element; it performs software decoding inside `ffmpeg.wasm` and draws the decoded frames on a WebGL canvas.
 
 ## Features
 
 - Plays live **HLS with fragmented MP4 (fMP4)** segments.
-- Opens direct **HEVC MP4** URLs using bounded HTTP Range requests.
-- Supports `hvc1` and `hev1` HEVC video tracks.
+- Plays H264 HLS through hls.js/MSE or native HLS, with FFmpeg fallback.
+- Opens direct H264 MP4 tracks (`avc1`, `avc3`) with native `<video>` playback.
+- Opens direct HEVC MP4 tracks (`hvc1`, `hev1`) through bounded HTTP Range requests and FFmpeg.
 - Seeks direct MP4 files by absolute time and resumes from the preceding random-access point (RAP).
 - Decodes at the source resolution and targets **25 FPS**.
 - Renders YUV420p directly with WebGL shaders, avoiding a full JavaScript RGBA conversion.
 - Keeps a one-segment queue for low-latency live playback.
 - Rotates the FFmpeg worker after 100 decoded GOPs to release WebAssembly heap memory.
 - Reloads FFmpeg and retries the current MP4 GOP once after a fatal WASM memory error.
-- Runs without npm packages, a build step, or server-side media processing.
+- Runs without a build step or server-side media processing.
 
 ## Supported Inputs
 
 ### HLS
 
-HevcLens supports master or media playlists containing HEVC in fragmented MP4:
+HevcLens supports H264 playlists through hls.js/MSE or native browser HLS. If those routes are unavailable or fail during startup, the existing FFmpeg path supports fragmented-MP4 playlists containing H264 or HEVC:
 
 - `index.m3u8` master or media playlist
 - `#EXT-X-MAP` initialization segment
 - fMP4 media segments
-- HEVC/H.265 video
+- H264/AVC or HEVC/H.265 video
 
 MPEG-TS HLS is not supported by the current pipeline.
 
@@ -35,7 +36,7 @@ MPEG-TS HLS is not supported by the current pipeline.
 Direct MP4 playback expects:
 
 - An `.mp4` URL reachable by the browser
-- An HEVC track identified as `hvc1` or `hev1`
+- An H264 track identified as `avc1`/`avc3`, or an HEVC track identified as `hvc1`/`hev1`
 - HTTP `HEAD` support with a valid `Content-Length`
 - HTTP byte-range support returning `206 Partial Content`
 - A fast-start MP4 layout (`moov` metadata near the beginning) for quick startup
@@ -45,6 +46,8 @@ Direct MP4 playback expects:
 | Technology | Purpose |
 | --- | --- |
 | JavaScript ES modules | Application structure and playback orchestration |
+| hls.js 1.6.16 | Cross-browser H264 HLS playback through MSE and native decoding |
+| HTML `<video>` | Native H264 MP4 playback, audio, buffering, and seeking |
 | `ffmpeg.wasm` 0.12.9 | Client-side HEVC demuxing and software decoding |
 | FFmpeg 5.1.4 core | HEVC decoding to raw YUV420p frames |
 | MP4Box.js 2.3.0 | Incremental MP4 parsing, HEVC sample extraction, and RAP seeking |
@@ -55,7 +58,17 @@ Direct MP4 playback expects:
 
 ## How It Works
 
-HevcLens uses a different input pipeline for live HLS and direct MP4. Both pipelines converge on the same FFmpeg decoder and WebGL renderer.
+HevcLens selects a native browser path for H264 and retains FFmpeg/WebGL for HEVC or HLS fallback.
+
+### Native H264 Pipeline
+
+```text
+H264 MP4 → HTML video → browser demux/decode/render
+
+H264 HLS → hls.js + MSE (or native HLS) → HTML video
+```
+
+This path lets the browser use platform decoders and hardware acceleration where available. Direct MP4 seeking and HLS buffering are handled by the media element.
 
 ### HLS fMP4 Pipeline
 
@@ -206,11 +219,14 @@ hevclens/
 │   ├── hls-source.mjs          # HLS parsing and live segment producer
 │   ├── main.mjs                # Browser dependency wiring and boot
 │   ├── mp4-source.mjs          # MP4 Range, MP4Box, and seek pipeline
+│   ├── native-media-player.mjs # HTML video and hls.js lifecycle
+│   ├── playback-routing.mjs    # Codec and capability routing
 │   ├── ui.mjs                  # DOM, status, controls, and logging
 │   └── viewer-app.mjs          # Playback state and source orchestration
 ├── static/
 │   ├── ffmpeg/                 # ffmpeg.wasm browser wrapper
 │   ├── ffmpeg-st/              # Single-thread FFmpeg core and WASM
+│   ├── hls/                    # hls.js 1.6.16 and its license
 │   └── mp4box/                 # MP4Box.js and its license
 ├── tests/                      # Unit and architecture tests
 └── docs/plans/                 # Design and implementation notes
@@ -227,6 +243,8 @@ node --test tests/*.test.js tests/*.test.mjs
 The tests cover:
 
 - HLS master/media playlist parsing
+- Native MP4/HLS routing and lifecycle cleanup
+- hls.js fatal-error fallback to FFmpeg
 - Gap segment handling
 - HEVC length-prefixed sample conversion to Annex-B
 - FFmpeg worker rotation and fatal-memory retry
@@ -236,7 +254,8 @@ The tests cover:
 
 ## Performance Notes
 
-- HEVC decoding is performed in software and can consume significant CPU.
+- H264 native playback normally uses substantially less CPU and memory than FFmpeg/WASM.
+- HEVC fallback decoding is performed in software and can consume significant CPU.
 - The active FFmpeg WASM core is approximately 31 MiB and may take time to load on the first visit.
 - 1080p decoding at 25 FPS depends heavily on the client CPU, stream bitrate, GOP size, and browser.
 - Direct MP4 Range requests reduce initial download size but do not eliminate the cost of software decoding.
@@ -244,9 +263,9 @@ The tests cover:
 
 ## Current Limitations
 
-- Video only; audio is not decoded or synchronized.
+- Audio is available on the native H264 path; the FFmpeg/WebGL path remains video-only.
 - HLS input must use fragmented MP4, not MPEG-TS.
-- HEVC is decoded in software; hardware acceleration is not used.
+- HEVC fallback is decoded in software; hardware acceleration depends on the browser native path.
 - Playback controls are intentionally minimal.
 - MP4 seeking restarts from a RAP and is not frame-accurate.
 - The viewer does not currently expose duration, timeline progress, playback speed, or pause/resume controls.
@@ -275,7 +294,7 @@ HevcLens automatically reloads FFmpeg and retries one MP4 GOP. If the error repe
 
 Confirm that:
 
-- The video codec is HEVC/H.265 and the MP4 track is `hvc1` or `hev1`.
+- The MP4 video track is `avc1`, `avc3`, `hvc1`, or `hev1`.
 - HLS uses `#EXT-X-MAP` and fMP4 media segments.
 - The browser supports WebGL and WebAssembly.
 - The FFmpeg and MP4Box assets are available under `/static/`.
@@ -307,4 +326,4 @@ Issues and pull requests are welcome. When changing playback behavior:
 
 This repository does not currently declare a project-level license. Add a root `LICENSE` file before publishing or accepting external contributions.
 
-Vendored dependencies retain their own licenses. The MP4Box.js license is available at [`static/mp4box/LICENSE`](static/mp4box/LICENSE). Review the applicable FFmpeg, ffmpeg.wasm, codec, and WebAssembly build licenses before redistribution.
+Vendored dependencies retain their own licenses. See [`static/mp4box/LICENSE`](static/mp4box/LICENSE) and [`static/hls/LICENSE`](static/hls/LICENSE). Review the applicable FFmpeg, ffmpeg.wasm, codec, and WebAssembly build licenses before redistribution.

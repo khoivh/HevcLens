@@ -12,8 +12,23 @@ test('HTML loads compatibility libraries and one application module', () => {
   assert.match(html, /<script src="\/h265-viewer-utils\.js\?v=20260621-1"><\/script>/);
   assert.match(html, /<script src="\/h265-yuv-webgl\.js\?v=20260621-1"><\/script>/);
   assert.match(html, /<script src="\/static\/ffmpeg\/ffmpeg\.js"><\/script>/);
-  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=20260621-1"><\/script>/);
+  assert.match(html, /<script src="\/static\/hls\/hls\.min\.js"><\/script>/);
+  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=20260621-2"><\/script>/);
+  assert.match(html, /<video id="nativeVideo"/);
+  assert.match(html, /H264\/HEVC Camera Viewer/);
   assert.equal(html.includes('async function runLiveLoop'), false);
+});
+
+test('vendors hls.js and its license locally', () => {
+  assert.equal(fs.statSync(path.join(root, 'static/hls/hls.min.js')).size > 500000, true);
+  assert.match(read('static/hls/LICENSE'), /Apache License/);
+});
+
+test('switches between native video and canvas output', () => {
+  const ui = read('js/ui.mjs');
+
+  assert.match(ui, /showNativeOutput\(\)/);
+  assert.match(ui, /showCanvasOutput\(\)/);
 });
 
 test('keeps playback constants unchanged in one config module', () => {
