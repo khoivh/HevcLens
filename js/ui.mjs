@@ -2,6 +2,7 @@ export class ViewerUI {
   constructor(document) {
     this.document = document;
     this.canvas = document.getElementById('canvas');
+    this.nativeVideo = document.getElementById('nativeVideo');
     this.urlInput = document.getElementById('urlInput');
     this.loadButton = document.getElementById('loadBtn');
     this.stopButton = document.getElementById('stopBtn');
@@ -36,6 +37,17 @@ export class ViewerUI {
   showOverlay(text) {
     this.overlayText.textContent = text;
     this.overlay.style.display = 'flex';
+  }
+
+  showNativeOutput() {
+    this.canvas.style.display = 'none';
+    this.nativeVideo.style.display = 'block';
+    this.hideOverlay();
+  }
+
+  showCanvasOutput() {
+    this.nativeVideo.style.display = 'none';
+    this.canvas.style.display = 'block';
   }
 
   setPlaybackControls(running, sourceType = null) {

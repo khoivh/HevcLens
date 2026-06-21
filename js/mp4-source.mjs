@@ -46,6 +46,46 @@ export class Mp4Source {
     return buffer;
   }
 
+  async probeCodec(mp4Url) {
+    const { createFile } = await this.loadMp4Box(this.config.mp4boxModuleUrl);
+    const mp4box = createFile();
+    let codec = null;
+    let mp4Error = null;
+
+    mp4box.onError = error => {
+      mp4Error = new Error('MP4Box: ' + error);
+    };
+    mp4box.onReady = info => {
+      const videoTrack = info.tracks.find(track =>
+        track.video && /^(?:avc1|avc3|hvc1|hev1)/i.test(track.codec)
+      );
+      if (!videoTrack) {
+        mp4Error = new Error('MP4 không có video track H264/AVC hoặc H265/HEVC');
+        return;
+      }
+      codec = videoTrack.codec;
+    };
+
+    let offset = 0;
+    const totalSize = await this.fetchSize(mp4Url);
+    while (offset < totalSize) {
+      const rangeEnd = Math.min(
+        offset + this.config.mp4RangeBytes - 1,
+        totalSize - 1,
+      );
+      const rangeBuffer = await this.fetchRange(mp4Url, offset, rangeEnd);
+      const nextOffset = mp4box.appendBuffer(rangeBuffer);
+      if (mp4Error) throw mp4Error;
+      if (codec) {
+        mp4box.stop?.();
+        return codec;
+      }
+      offset = this.utils.chooseNextRangeOffset(offset, rangeEnd, nextOffset);
+    }
+
+    throw new Error('Không đọc được codec video từ MP4');
+  }
+
   async produce(mp4Url, decodedQueue, stats, startSeconds) {
     const { createFile } = await this.loadMp4Box(this.config.mp4boxModuleUrl);
     const mp4box = createFile();

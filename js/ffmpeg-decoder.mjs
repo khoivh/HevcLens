@@ -132,7 +132,7 @@ export class FfmpegDecoder {
   }) {
     let sourceSize = null;
     const dimensionListener = ({ message }) => {
-      const match = message.match(/Video: hevc.*?(\d{2,5})x(\d{2,5})/);
+      const match = message.match(/Video: (?:hevc|h264).*?(\d{2,5})x(\d{2,5})/i);
       if (match) {
         sourceSize = {
           width: parseInt(match[1], 10),
@@ -159,7 +159,7 @@ export class FfmpegDecoder {
       if (exitCode !== 0) throw new Error('FFmpeg exit code ' + exitCode);
 
       const raw = await this.ffmpeg.readFile(outputName);
-      if (!sourceSize) throw new Error('Không đọc được kích thước video H265 từ FFmpeg');
+      if (!sourceSize) throw new Error('Không đọc được kích thước video từ FFmpeg');
       const frameCount = Math.floor(
         raw.length / this.frameSize(sourceSize.width, sourceSize.height),
       );

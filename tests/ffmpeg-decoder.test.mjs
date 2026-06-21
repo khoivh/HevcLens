@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import viewerUtils from '../h265-viewer-utils.js';
 import { FfmpegDecoder } from '../js/ffmpeg-decoder.mjs';
 
-function createFakeFfmpegClass({ failFirstExec = false } = {}) {
+function createFakeFfmpegClass({ failFirstExec = false, codec = 'hevc' } = {}) {
   return class FakeFfmpeg {
     static instances = [];
 
@@ -38,7 +38,7 @@ function createFakeFfmpegClass({ failFirstExec = false } = {}) {
         throw new Error('RuntimeError: memory access out of bounds');
       }
       for (const listener of this.listeners) {
-        listener({ message: 'Video: hevc (Main), yuv420p, 16x16' });
+        listener({ message: 'Video: ' + codec + ' (Main), yuv420p, 16x16' });
       }
       return 0;
     }
@@ -96,4 +96,19 @@ test('reloads and retries the same HEVC GOP once after fatal WASM memory failure
   assert.equal(FakeFfmpeg.instances[0].terminated, true);
   assert.equal(decoded.frameCount, 1);
   assert.equal(decoder.successfulGops, 1);
+});
+
+test('reads H264 dimensions when decoding an fMP4 segment', async () => {
+  const FakeFfmpeg = createFakeFfmpegClass({ codec: 'h264' });
+  const decoder = createDecoder(FakeFfmpeg);
+  await decoder.load();
+
+  const decoded = await decoder.decodeFmp4Segment(
+    new Uint8Array([1]),
+    new Uint8Array([2]),
+    17,
+  );
+
+  assert.deepEqual(decoded.sourceSize, { width: 16, height: 16 });
+  assert.equal(decoded.frameCount, 1);
 });
