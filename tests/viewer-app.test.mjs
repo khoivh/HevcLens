@@ -18,7 +18,7 @@ function createUi() {
   };
 }
 
-function createApp({ source, nativePlayer }) {
+function createApp({ source, nativePlayer, config = {}, now = () => performance.now() }) {
   const ui = createUi();
   const app = new ViewerApp({
     ui,
@@ -26,10 +26,11 @@ function createApp({ source, nativePlayer }) {
     renderer: {},
     nativePlayer,
     utils: viewerUtils,
-    config: { targetFps: 25, maxQueueSegments: 1 },
+    config: { targetFps: 25, maxQueueSegments: 1, ...config },
     fetchImpl: async () => {},
     sleep: async () => {},
     sourceFactory: () => source,
+    now,
   });
   return { app, ui };
 }
@@ -50,12 +51,52 @@ test('routes AVC MP4 to the native media player', async () => {
   assert.equal(ui.outputs[0], 'native');
 });
 
+test('probes the codec once and reuses it across seeks of the same MP4', async () => {
+  let probeCount = 0;
+  const source = {
+    probeCodec: async () => { probeCount++; return 'hvc1.1.6.L120'; },
+    produce: async (url, queue, stats) => { stats.completed = true; },
+  };
+  const nativePlayer = { stop() {} };
+  const { app } = createApp({ source, nativePlayer });
+
+  // First open probes the codec.
+  await app.run('https://camera/video.mp4', 0);
+  assert.equal(probeCount, 1);
+
+  // A seek restarts run() with the same file; the cached codec must be reused.
+  await app.run('https://camera/video.mp4', 20);
+  assert.equal(probeCount, 1, 'seek must not re-probe the codec');
+});
+
+test('re-probes the codec when a different file is loaded', async () => {
+  let probeCount = 0;
+  const source = {
+    probeCodec: async () => { probeCount++; return 'hvc1.1.6.L120'; },
+    produce: async (url, queue, stats) => { stats.completed = true; },
+  };
+  const nativePlayer = { stop() {} };
+  const { app } = createApp({ source, nativePlayer });
+
+  await app.run('https://camera/first.mp4', 0);
+  assert.equal(probeCount, 1);
+
+  // load() targets a possibly different file, so the cached codec is cleared.
+  app.load('https://camera/second.mp4');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(probeCount, 2, 'a fresh load must re-probe');
+});
+
 test('routes HLS through hls.js when supported', async () => {
   const calls = [];
   const source = {
     resolveMediaPlaylist: async url => {
       calls.push(['resolve', url]);
       return url;
+    },
+    produce: async (url, queue, stats) => {
+      calls.push(['produce', url]);
+      stats.completed = true;
     },
   };
   const nativePlayer = {
@@ -69,9 +110,12 @@ test('routes HLS through hls.js when supported', async () => {
 
   await app.run('https://camera/live.m3u8', 0);
 
+  // The media playlist is resolved once; the FFmpeg fallback reuses that
+  // resolved URL instead of re-polling it, so first frame is not delayed.
   assert.deepEqual(calls, [
     ['resolve', 'https://camera/live.m3u8'],
     ['play', 'https://camera/live.m3u8', 'hlsjs'],
+    ['produce', 'https://camera/live.m3u8'],
   ]);
 });
 
@@ -80,7 +124,11 @@ test('resolves a MediaMTX stream page before native HLS playback', async () => {
   const source = {
     resolveMediaPlaylist: async url => {
       calls.push(['resolve', url]);
-      return url + '/index.m3u8';
+      return url.endsWith('.m3u8') ? url : url + '/index.m3u8';
+    },
+    produce: async (url, queue, stats) => {
+      calls.push(['produce', url]);
+      stats.completed = true;
     },
   };
   const nativePlayer = {
@@ -97,6 +145,7 @@ test('resolves a MediaMTX stream page before native HLS playback', async () => {
   assert.deepEqual(calls, [
     ['resolve', 'https://camera/mystream'],
     ['play', 'https://camera/mystream/index.m3u8', 'hlsjs'],
+    ['produce', 'https://camera/mystream/index.m3u8'],
   ]);
 });
 
@@ -122,4 +171,40 @@ test('falls back once to the FFmpeg HLS source after native startup failure', as
   assert.equal(produceCount, 1);
   assert.ok(ui.outputs.includes('canvas'));
   assert.ok(ui.logs.some(item => /fallback FFmpeg/.test(item.message)));
+});
+
+test('falls back to FFmpeg when native HLS produces no first frame', async () => {
+  let produceCount = 0;
+  let nowMs = 0;
+  const source = {
+    resolveMediaPlaylist: async url => url,
+    produce: async (url, queue, stats) => {
+      produceCount++;
+      stats.completed = true;
+    },
+  };
+  const nativePlayer = {
+    supportsHlsJs: () => true,
+    supportsNativeHls: () => false,
+    playHls: async () => {},
+    isEnded: () => false,
+    getError: () => null,
+    getDecodedFrameCount: () => 0,
+    stop() {},
+  };
+  const { app, ui } = createApp({
+    source,
+    nativePlayer,
+    config: { hlsNativeFirstFrameTimeoutMs: 50 },
+    now: () => nowMs,
+  });
+  app.sleep = async milliseconds => {
+    nowMs += milliseconds;
+  };
+
+  await app.run('https://camera/live.m3u8', 0);
+
+  assert.equal(produceCount, 1);
+  assert.ok(ui.logs.some(item => /không có frame đầu tiên/.test(item.message)));
+  assert.ok(ui.outputs.includes('canvas'));
 });

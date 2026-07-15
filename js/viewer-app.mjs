@@ -1,5 +1,5 @@
 import { HlsSource } from './hls-source.mjs?v=viewer-20260715-13';
-import { Mp4Source } from './mp4-source.mjs';
+import { Mp4Source } from './mp4-source.mjs?v=viewer-20260715-25';
 import {
   selectHlsPlaybackEngine,
   selectMp4PlaybackEngine,
@@ -16,6 +16,7 @@ export class ViewerApp {
     fetchImpl,
     sleep,
     sourceFactory = null,
+    now = () => performance.now(),
   }) {
     this.ui = ui;
     this.decoder = decoder;
@@ -26,6 +27,7 @@ export class ViewerApp {
     this.fetch = fetchImpl;
     this.sleep = sleep;
     this.sourceFactory = sourceFactory;
+    this.now = now;
     this.state = {
       running: false,
       stopped: false,
@@ -33,6 +35,9 @@ export class ViewerApp {
       activeUrl: null,
       activeEngine: null,
       restartRequest: null,
+      // Codec probed on the first open, reused across seeks so we don't re-run
+      // the multi-second probeCodec() on every seek of the same file.
+      activeCodec: null,
     };
   }
 
@@ -52,6 +57,8 @@ export class ViewerApp {
     if (this.state.running) return;
 
     this.state.restartRequest = null;
+    // A fresh load may target a different file — force a re-probe.
+    this.state.activeCodec = null;
     this.run(url, 0);
   }
 
@@ -99,7 +106,14 @@ export class ViewerApp {
 
     if (sourceType === 'mp4') {
       try {
-        const codec = await source.probeCodec(masterUrl);
+        // Reuse the codec probed on the first open: seeking restarts run() with
+        // the same file, and probeCodec() downloads/parses several MB (measured
+        // 1.2–3.5s) just to read a codec string that never changes.
+        let codec = this.state.activeCodec;
+        if (!codec) {
+          codec = await source.probeCodec(masterUrl);
+          this.state.activeCodec = codec;
+        }
         const engine = selectMp4PlaybackEngine(codec);
         if (engine === 'native') {
           await this.runNativePlayback(masterUrl, sourceType, 'native', 'H264 ' + codec);
@@ -156,15 +170,9 @@ export class ViewerApp {
 
     this.state.activeEngine = 'ffmpeg';
     this.ui.showCanvasOutput();
-    if (sourceType === 'hls') {
-      try {
-        sourceUrl = await source.resolveMediaPlaylist(sourceUrl);
-      } catch (error) {
-        this.ui.log('Lỗi playlist: ' + error.message, 'error');
-        this.cleanup('Lỗi playlist', 'error');
-        return;
-      }
-    }
+    // `sourceUrl` is already the resolved media playlist for HLS (resolved once
+    // above, before the native attempt). Resolving again here just re-polls the
+    // same playlist and delays first frame, so the FFmpeg path reuses it as-is.
 
     const decodedQueue = [];
     const stats = { droppedSegments: 0, completed: false, error: null };
@@ -172,6 +180,10 @@ export class ViewerApp {
       'Pipeline ' + sourceType.toUpperCase() +
       ': FFmpeg → YUV420p → WebGL | ' + this.config.targetFps + ' fps',
     );
+
+    // TIMING: measure time-to-first-renderable-frame for the FFmpeg path.
+    const ffmpegStart = this.now();
+    let firstFrameLogged = false;
 
     const producer = (
       sourceType === 'mp4'
@@ -193,6 +205,11 @@ export class ViewerApp {
       }
 
       const decoded = decodedQueue.shift();
+      if (!firstFrameLogged) {
+        firstFrameLogged = true;
+        this.ui.log('⏱ ' + sourceType.toUpperCase() +
+          ' time-to-first-frame: ' + Math.round(this.now() - ffmpegStart) + 'ms');
+      }
       const renderedFrames = await this.playDecodedSegment(decoded);
       this.ui.setStatus(
         'Live H265 — ' + decoded.sourceSize.width + 'x' + decoded.sourceSize.height +
@@ -236,11 +253,23 @@ export class ViewerApp {
     }
 
     this.ui.setStatus('Đang phát ' + label + ' bằng native player', 'ok');
+    const firstFrameTimeoutMs = this.config.hlsNativeFirstFrameTimeoutMs ?? 5000;
+    const startedAt = this.now();
+    let sawFirstFrame = false;
     while (
       !this.state.stopped &&
       !this.nativePlayer.isEnded() &&
       !this.nativePlayer.getError?.()
     ) {
+      if (sourceType === 'hls') {
+        const decodedFrames = this.nativePlayer.getDecodedFrameCount?.();
+        if (decodedFrames !== null && decodedFrames > 0) sawFirstFrame = true;
+        if (!sawFirstFrame &&
+            decodedFrames !== null &&
+            this.now() - startedAt > firstFrameTimeoutMs) {
+          throw new Error('Native HLS không có frame đầu tiên');
+        }
+      }
       await this.sleep(100);
     }
 
@@ -250,9 +279,12 @@ export class ViewerApp {
     this.nativePlayer.stop();
     if (sourceType === 'mp4' && ended) {
       this.cleanup('Đã phát xong MP4', 'ok');
-    } else {
-      this.cleanup();
+      return;
     }
+    if (sourceType === 'hls' && ended && !this.state.stopped) {
+      throw new Error('Native HLS kết thúc sớm');
+    }
+    this.cleanup();
   }
 
   createSource(sourceType) {

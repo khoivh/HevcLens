@@ -147,9 +147,15 @@ export class FfmpegDecoder {
       errorPrefix: 'vod' + segmentIndex + ' ffmpeg.exec: ',
     });
 
+    // DIAGNOSTIC: log frame count + output size + how many GOPs this worker has
+    // decoded, plus any ffmpeg diagnostic seen during this decode. A frameCount
+    // drop or an ffmpeg ref/conceal warning right before corruption pinpoints
+    // the cause. Remove once diagnosed.
     this.log(
       'vod' + segmentIndex + ': Annex-B H265 → YUV420p | ' +
-      decoded.frameCount + ' frames',
+      decoded.frameCount + ' frames | ' + decoded.raw.length + 'B | worker-gop ' +
+      this.successfulGops +
+      (this.latestDiagnostic ? ' | ⚠ ffmpeg: ' + this.latestDiagnostic : ''),
     );
     return decoded;
   }

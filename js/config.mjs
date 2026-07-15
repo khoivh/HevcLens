@@ -19,12 +19,20 @@ const HLS_CONFIG = Object.freeze({
 export const VIEWER_CONFIG = Object.freeze({
   targetFps: 25,
   maxQueueSegments: 1,
-  mp4RangeBytes: 8 * 1024 * 1024,
-  mp4SegmentSeconds: 2,
+  // Smaller ranges reach the first decodable GOP with far fewer bytes: the moov
+  // is small (parses in ~20ms) and mp4box jumps the fetch cursor to the seek
+  // RAP, so we no longer drag 8 MB blocks up to a distant seek point. Measured:
+  // 8 MB range meant ~1.7s just to fetch the first block before playback.
+  mp4RangeBytes: 1 * 1024 * 1024,
+  mp4SegmentSeconds: 1,
   maxFfmpegGops: 100,
   hlsPlaylistReadyRetries: 20,
   hlsPlaylistReadyRetryDelayMs: 300,
-  hlsPlaylistReadyMinSegments: 2,
+  // Start decoding as soon as one full segment (a complete GOP) is available.
+  // Waiting for two segments added a segment-duration of latency to live open
+  // for no correctness benefit — the FFmpeg path decodes one segment at a time.
+  hlsPlaylistReadyMinSegments: 1,
+  hlsNativeFirstFrameTimeoutMs: 5000,
   hlsConfig: HLS_CONFIG,
   ffmpegCorePath: '/static/ffmpeg-st/',
   mp4boxModuleUrl: '/static/mp4box/mp4box.all.js?v=2.3.0',

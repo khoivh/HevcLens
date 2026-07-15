@@ -190,6 +190,10 @@ export class NativeMediaPlayer {
     return this.playbackError;
   }
 
+  getDecodedFrameCount() {
+    return this.video.getVideoPlaybackQuality?.().totalVideoFrames ?? null;
+  }
+
   stop() {
     if (this.pendingReject) {
       const reject = this.pendingReject;

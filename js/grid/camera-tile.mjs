@@ -2,12 +2,12 @@
 // (hardware-decoded, essentially free), HEVC goes through the shared FFmpeg
 // worker pool and is painted via the shared WebGL renderer.
 
-import { HlsSource } from '../hls-source.mjs?v=grid-20260715-15';
+import { HlsSource } from '../hls-source.mjs?v=grid-20260715-19';
 import { Mp4Source } from '../mp4-source.mjs';
 import {
   selectHlsPlaybackEngine,
   selectMp4PlaybackEngine,
-} from '../playback-routing.mjs?v=grid-20260715-15';
+} from '../playback-routing.mjs?v=grid-20260715-19';
 
 const STATS_INTERVAL_MS = 1000;
 // Default catch-up budget if the config does not specify one. By default this
@@ -263,9 +263,10 @@ export class CameraTile {
     const decodedQueue = [];
     const stats = { droppedSegments: 0, completed: false, error: null };
 
-    const sourceUrl = sourceType === 'hls'
-      ? await source.resolveMediaPlaylist(url)
-      : url;
+    // `url` is already the resolved media playlist (start() resolves it once via
+    // resolvePlaybackUrl before engine routing). Re-resolving here only re-polls
+    // the same playlist and delays first frame, so reuse it as-is.
+    const sourceUrl = url;
 
     const producer = (
       sourceType === 'mp4'

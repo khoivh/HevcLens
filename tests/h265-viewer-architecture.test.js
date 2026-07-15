@@ -9,11 +9,11 @@ const read = relativePath => fs.readFileSync(path.join(root, relativePath), 'utf
 test('HTML loads compatibility libraries and one application module', () => {
   const html = read('h265-camera-viewer.html');
 
-  assert.match(html, /<script src="\/h265-viewer-utils\.js\?v=20260621-1"><\/script>/);
-  assert.match(html, /<script src="\/h265-yuv-webgl\.js\?v=20260621-1"><\/script>/);
+  assert.match(html, /<script src="\/h265-viewer-utils\.js\?v=20260621-3"><\/script>/);
+  assert.match(html, /<script src="\/h265-yuv-webgl\.js\?v=20260621-3"><\/script>/);
   assert.match(html, /<script src="\/static\/ffmpeg\/ffmpeg\.js"><\/script>/);
   assert.match(html, /<script src="\/static\/hls\/hls\.min\.js"><\/script>/);
-  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260715-16"><\/script>/);
+  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260715-25"><\/script>/);
   assert.match(html, /<video id="nativeVideo"/);
   assert.match(html, /H264\/HEVC Camera Viewer/);
   assert.equal(html.includes('async function runLiveLoop'), false);
@@ -37,8 +37,8 @@ test('keeps playback constants unchanged in one config module', () => {
   assert.match(config, /targetFps:\s*25/);
   assert.match(config, /maxQueueSegments:\s*1/);
   assert.match(config, /hlsConfig:\s*HLS_CONFIG/);
-  assert.match(config, /mp4RangeBytes:\s*8 \* 1024 \* 1024/);
-  assert.match(config, /mp4SegmentSeconds:\s*2/);
+  assert.match(config, /mp4RangeBytes:\s*1 \* 1024 \* 1024/);
+  assert.match(config, /mp4SegmentSeconds:\s*1/);
   assert.match(config, /maxFfmpegGops:\s*100/);
 });
 

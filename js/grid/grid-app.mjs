@@ -1,12 +1,12 @@
 // Orchestrates the camera grid: builds one tile per URL, owns the shared decoder
 // pool and shared renderer, and reports aggregate load.
 
-import { CameraTile } from './camera-tile.mjs?v=grid-20260715-18';
-import { DecoderPool } from './decoder-pool.mjs?v=grid-20260715-18';
-import { RenderScheduler } from './render-scheduler.mjs?v=grid-20260715-18';
-import { SharedYuvRenderer } from './shared-renderer.mjs?v=grid-20260715-18';
-import { TileView } from './tile-view.mjs?v=grid-20260715-18';
-import { NativeMediaPlayer } from '../native-media-player.mjs?v=grid-20260715-18';
+import { CameraTile } from './camera-tile.mjs?v=grid-20260715-19';
+import { DecoderPool } from './decoder-pool.mjs?v=grid-20260715-19';
+import { RenderScheduler } from './render-scheduler.mjs?v=grid-20260715-19';
+import { SharedYuvRenderer } from './shared-renderer.mjs?v=grid-20260715-19';
+import { TileView } from './tile-view.mjs?v=grid-20260715-19';
+import { NativeMediaPlayer } from '../native-media-player.mjs?v=grid-20260715-19';
 
 export class GridApp {
   constructor({
