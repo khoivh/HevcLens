@@ -26,6 +26,10 @@ test('prefers hls.js, then native HLS, then FFmpeg', () => {
     nativeHlsSupported: true,
   }), 'hlsjs');
   assert.equal(selectHlsPlaybackEngine({
+    hlsJsSupported: true,
+    nativeHlsSupported: false,
+  }), 'hlsjs');
+  assert.equal(selectHlsPlaybackEngine({
     hlsJsSupported: false,
     nativeHlsSupported: true,
   }), 'native');

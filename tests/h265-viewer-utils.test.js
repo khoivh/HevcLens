@@ -149,6 +149,15 @@ test('builds a raw Annex-B HEVC decode command', () => {
   ]);
 });
 
+test('never thins HEVC frames with an fps filter', () => {
+  // Measured: `-vf fps=` cut total throughput 34% because HEVC must decode every
+  // frame for inter-frame prediction anyway, so the filter is pure added cost.
+  assert.equal(
+    buildHevcDecodeArgs('input.hevc', 'output.yuv', 25).includes('-vf'),
+    false,
+  );
+});
+
 test('hides normal ffmpeg lifecycle noise but keeps failures', () => {
   assert.equal(shouldLogFfmpegMessage('ffmpeg version 5.1.4'), false);
   assert.equal(shouldLogFfmpegMessage('Aborted()'), false);

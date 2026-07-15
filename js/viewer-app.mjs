@@ -1,9 +1,9 @@
-import { HlsSource } from './hls-source.mjs';
+import { HlsSource } from './hls-source.mjs?v=viewer-20260715-13';
 import { Mp4Source } from './mp4-source.mjs';
 import {
   selectHlsPlaybackEngine,
   selectMp4PlaybackEngine,
-} from './playback-routing.mjs';
+} from './playback-routing.mjs?v=viewer-20260715-14';
 
 export class ViewerApp {
   constructor({
@@ -119,13 +119,24 @@ export class ViewerApp {
         return;
       }
     } else {
+      try {
+        sourceUrl = await source.resolveMediaPlaylist(masterUrl);
+      } catch (error) {
+        this.ui.log('Lỗi playlist: ' + error.message, 'error');
+        this.cleanup('Lỗi playlist', 'error');
+        return;
+      }
+
       const hlsEngine = selectHlsPlaybackEngine({
         hlsJsSupported: this.nativePlayer?.supportsHlsJs() || false,
         nativeHlsSupported: this.nativePlayer?.supportsNativeHls() || false,
       });
       if (hlsEngine !== 'ffmpeg') {
         try {
-          await this.runNativePlayback(masterUrl, sourceType, hlsEngine, 'H264 HLS');
+          const label = hlsEngine === 'hlsjs'
+            ? 'H264 HLS (hls.js)'
+            : 'H264 HLS (native)';
+          await this.runNativePlayback(sourceUrl, sourceType, hlsEngine, label);
           return;
         } catch (error) {
           if (this.state.stopped) {
@@ -147,7 +158,7 @@ export class ViewerApp {
     this.ui.showCanvasOutput();
     if (sourceType === 'hls') {
       try {
-        sourceUrl = await source.resolveMediaPlaylist(masterUrl);
+        sourceUrl = await source.resolveMediaPlaylist(sourceUrl);
       } catch (error) {
         this.ui.log('Lỗi playlist: ' + error.message, 'error');
         this.cleanup('Lỗi playlist', 'error');

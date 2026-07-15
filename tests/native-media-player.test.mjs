@@ -58,13 +58,21 @@ class FakeHls {
     ERROR: 'error',
   };
 
+  static ErrorTypes = {
+    NETWORK_ERROR: 'networkError',
+    MEDIA_ERROR: 'mediaError',
+  };
+
   static isSupported() {
     return true;
   }
 
-  constructor() {
+  constructor(config = {}) {
+    this.config = config;
     this.listeners = new Map();
     this.destroyed = false;
+    this.startLoadCount = 0;
+    this.recoverMediaErrorCount = 0;
     FakeHls.instance = this;
   }
 
@@ -82,6 +90,14 @@ class FakeHls {
 
   loadSource(url) {
     this.url = url;
+  }
+
+  startLoad() {
+    this.startLoadCount++;
+  }
+
+  recoverMediaError() {
+    this.recoverMediaErrorCount++;
   }
 
   destroy() {
@@ -119,10 +135,13 @@ test('rejects pending native startup when stopped', async () => {
 
 test('plays HLS through hls.js and destroys it on stop', async () => {
   const video = new FakeVideo();
-  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls });
+  const hlsConfig = { enableWorker: true, maxBufferLength: 30 };
+  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls, hlsConfig });
   const started = player.playHls('https://camera/live.m3u8', 'hlsjs');
 
   FakeHls.instance.emit(FakeHls.Events.MEDIA_ATTACHED);
+  assert.notEqual(FakeHls.instance.config, hlsConfig);
+  assert.deepEqual(FakeHls.instance.config, hlsConfig);
   assert.equal(FakeHls.instance.url, 'https://camera/live.m3u8');
   FakeHls.instance.emit(FakeHls.Events.MANIFEST_PARSED);
   await started;
@@ -133,13 +152,69 @@ test('plays HLS through hls.js and destroys it on stop', async () => {
   assert.equal(hls.destroyed, true);
 });
 
-test('rejects a fatal hls.js startup error', async () => {
+test('passes a mutable hls.js config copy even when the app config is frozen', async () => {
   const video = new FakeVideo();
-  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls });
+  const hlsConfig = Object.freeze({ enableWorker: true });
+  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls, hlsConfig });
   const started = player.playHls('https://camera/live.m3u8', 'hlsjs');
 
+  FakeHls.instance.config.manifestLoadPolicy = { default: true };
+  FakeHls.instance.emit(FakeHls.Events.MEDIA_ATTACHED);
+  FakeHls.instance.emit(FakeHls.Events.MANIFEST_PARSED);
+  await started;
+
+  assert.deepEqual(hlsConfig, { enableWorker: true });
+  assert.deepEqual(FakeHls.instance.config.manifestLoadPolicy, { default: true });
+});
+
+test('recovers a fatal hls.js network error during startup', async () => {
+  const video = new FakeVideo();
+  const player = new NativeMediaPlayer({
+    video,
+    HlsClass: FakeHls,
+    hlsConfig: {
+      startupRetryDelayMs: 1,
+    },
+  });
+  const started = player.playHls('https://camera/live.m3u8', 'hlsjs');
+
+  FakeHls.instance.emit(FakeHls.Events.MEDIA_ATTACHED);
   FakeHls.instance.emit(FakeHls.Events.ERROR, {
     fatal: true,
+    type: FakeHls.ErrorTypes.NETWORK_ERROR,
+    details: 'manifestLoadError',
+  });
+
+  assert.equal(FakeHls.instance.startLoadCount, 0);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(FakeHls.instance.startLoadCount, 1);
+
+  FakeHls.instance.emit(FakeHls.Events.MANIFEST_PARSED);
+  await started;
+  assert.equal(video.playCount, 1);
+});
+
+test('rejects a repeated fatal hls.js startup error', async () => {
+  const video = new FakeVideo();
+  const player = new NativeMediaPlayer({
+    video,
+    HlsClass: FakeHls,
+    hlsConfig: {
+      startupNetworkRetries: 1,
+      startupRetryDelayMs: 1,
+    },
+  });
+  const started = player.playHls('https://camera/live.m3u8', 'hlsjs');
+
+  FakeHls.instance.emit(FakeHls.Events.MEDIA_ATTACHED);
+  FakeHls.instance.emit(FakeHls.Events.ERROR, {
+    fatal: true,
+    type: FakeHls.ErrorTypes.NETWORK_ERROR,
+    details: 'manifestLoadError',
+  });
+  FakeHls.instance.emit(FakeHls.Events.ERROR, {
+    fatal: true,
+    type: FakeHls.ErrorTypes.NETWORK_ERROR,
     details: 'manifestLoadError',
   });
 
@@ -156,10 +231,29 @@ test('exposes a fatal hls.js error after startup', async () => {
   await started;
   FakeHls.instance.emit(FakeHls.Events.ERROR, {
     fatal: true,
-    details: 'bufferStalledError',
+    details: 'internalException',
   });
 
-  assert.match(player.getError().message, /bufferStalledError/);
+  assert.match(player.getError().message, /internalException/);
+});
+
+test('recovers a fatal hls.js network error after startup', async () => {
+  const video = new FakeVideo();
+  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls });
+  const started = player.playHls('https://camera/live.m3u8', 'hlsjs');
+
+  FakeHls.instance.emit(FakeHls.Events.MEDIA_ATTACHED);
+  FakeHls.instance.emit(FakeHls.Events.MANIFEST_PARSED);
+  await started;
+
+  FakeHls.instance.emit(FakeHls.Events.ERROR, {
+    fatal: true,
+    type: FakeHls.ErrorTypes.NETWORK_ERROR,
+    details: 'fragLoadError',
+  });
+
+  assert.equal(FakeHls.instance.startLoadCount, 1);
+  assert.equal(player.getError(), null);
 });
 
 test('reports hls.js and native HLS capabilities', () => {
