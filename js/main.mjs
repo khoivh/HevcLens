@@ -1,8 +1,8 @@
-import { VIEWER_CONFIG } from './config.mjs';
-import { FfmpegDecoder } from './ffmpeg-decoder.mjs';
-import { NativeMediaPlayer } from './native-media-player.mjs';
-import { ViewerUI } from './ui.mjs';
-import { ViewerApp } from './viewer-app.mjs';
+import { VIEWER_CONFIG } from './config.mjs?v=viewer-20260715-16';
+import { FfmpegDecoder } from './ffmpeg-decoder.mjs?v=viewer-20260715-16';
+import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260715-16';
+import { ViewerUI } from './ui.mjs?v=viewer-20260715-16';
+import { ViewerApp } from './viewer-app.mjs?v=viewer-20260715-16';
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -64,6 +64,7 @@ window.addEventListener('load', () => {
     nativePlayer: new NativeMediaPlayer({
       video: ui.nativeVideo,
       HlsClass: globalThis.Hls,
+      hlsConfig: VIEWER_CONFIG.hlsConfig,
     }),
     utils,
     config: VIEWER_CONFIG,

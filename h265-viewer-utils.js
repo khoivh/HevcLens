@@ -100,9 +100,16 @@
     ];
   }
 
-  function buildHevcDecodeArgs(inputName, outputName, fps) {
+  // `sourceFps` declares the input rate of the raw Annex-B stream, which carries
+  // no container timing.
+  //
+  // Deliberately does NOT thin frames with `-vf fps=`. Measured: adding it made
+  // throughput *worse* (1081 → 715 fps total at 12fps, a 34% loss). Inter-frame
+  // prediction means HEVC must decode every frame regardless, so the filter only
+  // adds work on top of a decode that already happened.
+  function buildHevcDecodeArgs(inputName, outputName, sourceFps) {
     return [
-      '-framerate', String(fps),
+      '-framerate', String(sourceFps),
       '-i', inputName,
       '-an',
       '-pix_fmt', 'yuv420p',

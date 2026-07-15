@@ -52,18 +52,52 @@ test('routes AVC MP4 to the native media player', async () => {
 
 test('routes HLS through hls.js when supported', async () => {
   const calls = [];
+  const source = {
+    resolveMediaPlaylist: async url => {
+      calls.push(['resolve', url]);
+      return url;
+    },
+  };
   const nativePlayer = {
     supportsHlsJs: () => true,
-    supportsNativeHls: () => true,
-    playHls: async (url, engine) => calls.push([url, engine]),
+    supportsNativeHls: () => false,
+    playHls: async (url, engine) => calls.push(['play', url, engine]),
     isEnded: () => true,
     stop: () => {},
   };
-  const { app } = createApp({ source: {}, nativePlayer });
+  const { app } = createApp({ source, nativePlayer });
 
   await app.run('https://camera/live.m3u8', 0);
 
-  assert.deepEqual(calls, [['https://camera/live.m3u8', 'hlsjs']]);
+  assert.deepEqual(calls, [
+    ['resolve', 'https://camera/live.m3u8'],
+    ['play', 'https://camera/live.m3u8', 'hlsjs'],
+  ]);
+});
+
+test('resolves a MediaMTX stream page before native HLS playback', async () => {
+  const calls = [];
+  const source = {
+    resolveMediaPlaylist: async url => {
+      calls.push(['resolve', url]);
+      return url + '/index.m3u8';
+    },
+  };
+  const nativePlayer = {
+    supportsHlsJs: () => true,
+    supportsNativeHls: () => false,
+    playHls: async (url, engine) => calls.push(['play', url, engine]),
+    isEnded: () => true,
+    stop: () => {},
+  };
+  const { app } = createApp({ source, nativePlayer });
+
+  await app.run('https://camera/mystream', 0);
+
+  assert.deepEqual(calls, [
+    ['resolve', 'https://camera/mystream'],
+    ['play', 'https://camera/mystream/index.m3u8', 'hlsjs'],
+  ]);
 });
 
 test('falls back once to the FFmpeg HLS source after native startup failure', async () => {

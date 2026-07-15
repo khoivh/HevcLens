@@ -1,9 +1,13 @@
 const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl';
+const DEFAULT_HLS_STARTUP_NETWORK_RETRIES = 3;
+const DEFAULT_HLS_STARTUP_MEDIA_RETRIES = 1;
+const DEFAULT_HLS_STARTUP_RETRY_DELAY_MS = 300;
 
 export class NativeMediaPlayer {
-  constructor({ video, HlsClass }) {
+  constructor({ video, HlsClass, hlsConfig = {} }) {
     this.video = video;
     this.HlsClass = HlsClass;
+    this.hlsConfig = hlsConfig;
     this.hls = null;
     this.mediaListeners = [];
     this.playbackError = null;
@@ -60,29 +64,115 @@ export class NativeMediaPlayer {
 
     this.stop();
     this.playbackError = null;
-    const hls = new this.HlsClass();
+    const hlsRuntimeConfig = { ...this.hlsConfig };
+    const hls = new this.HlsClass(hlsRuntimeConfig);
     this.hls = hls;
 
     await new Promise((resolve, reject) => {
+      let settled = false;
+      let networkRecoveries = 0;
+      let mediaRecoveries = 0;
+      let retryTimer = null;
+      const startupNetworkRetries = this.hlsConfig.startupNetworkRetries ??
+        DEFAULT_HLS_STARTUP_NETWORK_RETRIES;
+      const startupMediaRetries = this.hlsConfig.startupMediaRetries ??
+        DEFAULT_HLS_STARTUP_MEDIA_RETRIES;
+      const startupRetryDelayMs = this.hlsConfig.startupRetryDelayMs ??
+        DEFAULT_HLS_STARTUP_RETRY_DELAY_MS;
+
+      const clearRetryTimer = () => {
+        if (retryTimer === null) return;
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      };
+
+      const destroyHls = () => {
+        if (this.hls !== hls) return;
+        clearRetryTimer();
+        hls.destroy();
+        this.hls = null;
+      };
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearRetryTimer();
+        this.pendingReject = null;
+        resolve();
+      };
+
+      const fail = error => {
+        this.playbackError = error;
+        if (!settled) {
+          settled = true;
+          this.pendingReject = null;
+          destroyHls();
+          reject(error);
+          return;
+        }
+        destroyHls();
+      };
+
+      const retryNetworkLoad = () => {
+        networkRecoveries++;
+        clearRetryTimer();
+        const restartLoad = () => {
+          if (this.hls !== hls) return;
+          if (typeof hls.startLoad === 'function') {
+            hls.startLoad();
+          } else {
+            hls.loadSource(url);
+          }
+        };
+
+        if (settled) {
+          restartLoad();
+          return;
+        }
+
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          restartLoad();
+        }, startupRetryDelayMs);
+      };
+
+      const recoverMediaError = () => {
+        mediaRecoveries++;
+        if (typeof hls.recoverMediaError === 'function') {
+          hls.recoverMediaError();
+          return true;
+        }
+        return false;
+      };
+
       this.pendingReject = reject;
       hls.on(this.HlsClass.Events.MEDIA_ATTACHED, () => hls.loadSource(url));
       hls.on(this.HlsClass.Events.MANIFEST_PARSED, async () => {
         try {
           await this.video.play();
-          this.pendingReject = null;
-          resolve();
+          finish();
         } catch (error) {
-          this.pendingReject = null;
-          reject(error);
+          fail(error);
         }
       });
       hls.on(this.HlsClass.Events.ERROR, (event, data) => {
         if (!data?.fatal) return;
         const message = data.details || data.type || 'lỗi HLS không xác định';
-        this.playbackError = new Error('hls.js: ' + message);
-        this.pendingReject = null;
-        this.stop();
-        reject(this.playbackError);
+        const error = new Error('hls.js: ' + message);
+
+        if (isHlsNetworkError(this.HlsClass, data) &&
+            networkRecoveries < startupNetworkRetries) {
+          retryNetworkLoad();
+          return;
+        }
+
+        if (isHlsMediaError(this.HlsClass, data) &&
+            mediaRecoveries < startupMediaRetries &&
+            recoverMediaError()) {
+          return;
+        }
+
+        fail(error);
       });
       hls.attachMedia(this.video);
     });
@@ -130,4 +220,18 @@ export class NativeMediaPlayer {
     }
     this.mediaListeners = [];
   }
+}
+
+function isHlsNetworkError(HlsClass, data) {
+  const networkType = HlsClass.ErrorTypes?.NETWORK_ERROR || 'networkError';
+  const type = String(data?.type || '');
+  const details = String(data?.details || '');
+  return type === networkType || /manifest|level|frag|key/i.test(details);
+}
+
+function isHlsMediaError(HlsClass, data) {
+  const mediaType = HlsClass.ErrorTypes?.MEDIA_ERROR || 'mediaError';
+  const type = String(data?.type || '');
+  const details = String(data?.details || '');
+  return type === mediaType || /buffer|media|remux|demux/i.test(details);
 }

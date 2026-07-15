@@ -27,10 +27,16 @@ export class FfmpegDecoder {
     });
 
     const coreBaseUrl = this.origin + this.config.ffmpegCorePath;
-    await nextFfmpeg.load({
+    const loadOptions = {
       coreURL: coreBaseUrl + 'ffmpeg-core.js',
       wasmURL: coreBaseUrl + 'ffmpeg-core.wasm',
-    });
+    };
+    // The multi-thread core needs its worker script; the single-thread one has
+    // none and rejects the option.
+    if (this.config.ffmpegWorkerFile) {
+      loadOptions.workerURL = coreBaseUrl + this.config.ffmpegWorkerFile;
+    }
+    await nextFfmpeg.load(loadOptions);
 
     this.ffmpeg = nextFfmpeg;
     this.successfulGops = 0;
@@ -73,6 +79,32 @@ export class FfmpegDecoder {
 
     this.log(
       'seg' + segmentIndex + ': H265 → YUV420p=' + decoded.raw.length +
+      'B | ' + decoded.frameCount + ' frames',
+    );
+    this.successfulGops++;
+    return decoded;
+  }
+
+  async decodeHlsSegment(segmentData, segmentIndex, extension = 'ts') {
+    await this.ensureCapacity();
+    const safeExtension = /^[a-z0-9]+$/i.test(extension) ? extension : 'ts';
+    const inputName = 'hls' + segmentIndex + '.' + safeExtension;
+    const outputName = 'hls' + segmentIndex + '.yuv';
+
+    const decoded = await this.decodeFile({
+      inputName,
+      outputName,
+      inputData: segmentData,
+      buildArgs: () => this.utils.buildDecodeArgs(
+        inputName,
+        outputName,
+        this.config.targetFps,
+      ),
+      logArgs: segmentIndex === 0,
+    });
+
+    this.log(
+      'hls' + segmentIndex + ': segment → YUV420p=' + decoded.raw.length +
       'B | ' + decoded.frameCount + ' frames',
     );
     this.successfulGops++;
@@ -144,7 +176,7 @@ export class FfmpegDecoder {
     try {
       this.ffmpeg.on('log', dimensionListener);
       await this.ffmpeg.writeFile(inputName, inputData);
-      const args = buildArgs();
+      const args = this.withThreads(buildArgs());
       if (logArgs) this.log('FFmpeg args: ' + args.join(' '));
 
       let exitCode;
@@ -170,6 +202,15 @@ export class FfmpegDecoder {
       await this.deleteFile(outputName);
       await this.deleteFile(inputName);
     }
+  }
+
+  // `-threads` is a global option and must precede the input. Only the
+  // multi-thread core honours it; the single-thread core ignores it, so the
+  // flag is omitted entirely when unconfigured.
+  withThreads(args) {
+    const threads = this.config.ffmpegThreads;
+    if (!threads || threads < 2) return args;
+    return ['-threads', String(threads), ...args];
   }
 
   async deleteFile(path) {

@@ -32,7 +32,8 @@ function createFakeFfmpegClass({ failFirstExec = false, codec = 'hevc' } = {}) {
       this.terminated = true;
     }
 
-    async exec() {
+    async exec(args) {
+      this.lastArgs = args;
       this.execCount++;
       if (failFirstExec && this.constructor.instances.length === 1) {
         throw new Error('RuntimeError: memory access out of bounds');
@@ -111,4 +112,16 @@ test('reads H264 dimensions when decoding an fMP4 segment', async () => {
 
   assert.deepEqual(decoded.sourceSize, { width: 16, height: 16 });
   assert.equal(decoded.frameCount, 1);
+});
+
+test('decodes a standalone HLS media segment such as MPEG-TS', async () => {
+  const FakeFfmpeg = createFakeFfmpegClass({ codec: 'hevc' });
+  const decoder = createDecoder(FakeFfmpeg);
+  await decoder.load();
+
+  const decoded = await decoder.decodeHlsSegment(new Uint8Array([1, 2, 3]), 2, 'ts');
+
+  assert.deepEqual(decoded.sourceSize, { width: 16, height: 16 });
+  assert.equal(decoded.frameCount, 1);
+  assert.ok(FakeFfmpeg.instances[0].lastArgs.includes('hls2.ts'));
 });
