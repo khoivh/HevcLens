@@ -12,6 +12,7 @@ function createUi() {
     setStatus() {},
     setReady() {},
     setPlaybackControls() {},
+    setPlayPauseState() {},
     hideOverlay() {},
     showNativeOutput() { this.outputs.push('native'); },
     showCanvasOutput() { this.outputs.push('canvas'); },
@@ -210,6 +211,53 @@ test('falls back once to the FFmpeg HLS source after native startup failure', as
   assert.equal(produceCount, 1);
   assert.ok(ui.outputs.includes('canvas'));
   assert.ok(ui.logs.some(item => /fallback FFmpeg/.test(item.message)));
+});
+
+test('togglePlayPause is a no-op when nothing is running', async () => {
+  const nativePlayer = {
+    pause: () => { throw new Error('must not pause'); },
+    resume: () => { throw new Error('must not resume'); },
+  };
+  const { app } = createApp({ source: {}, nativePlayer });
+
+  await app.togglePlayPause();
+  assert.equal(app.state.paused, false);
+});
+
+test('native MP4 pause/resume keeps position (resume not to live edge)', async () => {
+  const calls = [];
+  const nativePlayer = {
+    pause: () => calls.push('pause'),
+    resume: toLiveEdge => { calls.push(['resume', toLiveEdge]); return Promise.resolve(); },
+  };
+  const { app } = createApp({ source: {}, nativePlayer });
+  app.state.running = true;
+  app.state.activeEngine = 'native';
+  app.state.activeSourceType = 'mp4';
+
+  await app.togglePlayPause();
+  assert.equal(app.state.paused, true);
+  await app.togglePlayPause();
+  assert.equal(app.state.paused, false);
+
+  assert.deepEqual(calls, ['pause', ['resume', false]]);
+});
+
+test('native HLS resume jumps to the live edge', async () => {
+  const calls = [];
+  const nativePlayer = {
+    pause: () => calls.push('pause'),
+    resume: toLiveEdge => { calls.push(['resume', toLiveEdge]); return Promise.resolve(); },
+  };
+  const { app } = createApp({ source: {}, nativePlayer });
+  app.state.running = true;
+  app.state.activeEngine = 'native';
+  app.state.activeSourceType = 'hls';
+
+  await app.togglePlayPause();
+  await app.togglePlayPause();
+
+  assert.deepEqual(calls, ['pause', ['resume', true]]);
 });
 
 test('falls back to FFmpeg when native HLS produces no first frame', async () => {

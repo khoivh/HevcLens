@@ -13,7 +13,7 @@ test('HTML loads compatibility libraries and one application module', () => {
   assert.match(html, /<script src="\/h265-yuv-webgl\.js\?v=20260621-4"><\/script>/);
   assert.match(html, /<script src="\/static\/ffmpeg\/ffmpeg\.js"><\/script>/);
   assert.match(html, /<script src="\/static\/hls\/hls\.min\.js"><\/script>/);
-  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260715-27"><\/script>/);
+  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260716-1"><\/script>/);
   assert.match(html, /<video id="nativeVideo"/);
   assert.match(html, /H264\/HEVC Camera Viewer/);
   assert.equal(html.includes('async function runLiveLoop'), false);
@@ -73,6 +73,27 @@ test('keeps HLS and direct MP4 producers separate', () => {
   assert.match(mp4, /rapAlignement:\s*false/);
   assert.match(mp4, /mp4box\.seek\(startSeconds, true\)/);
   assert.match(config, /\/static\/mp4box\/mp4box\.all\.js\?v=2\.3\.0/);
+});
+
+test('wires a custom play/pause control with live vs playback behavior', () => {
+  const html = read('h265-camera-viewer.html');
+  const ui = read('js/ui.mjs');
+  const main = read('js/main.mjs');
+  const app = read('js/viewer-app.mjs');
+  const native = read('js/native-media-player.mjs');
+
+  // Native controls stay off; the app supplies its own play/pause.
+  assert.match(html, /<video id="nativeVideo" playsinline>/);
+  assert.match(html, /id="playPauseBtn"/);
+  assert.match(ui, /bindPlayPause/);
+  assert.match(ui, /setPlayPauseState/);
+  assert.match(main, /app\.togglePlayPause\(\)/);
+
+  // Live resume jumps to the newest frame; native live seeks to the live edge.
+  assert.match(app, /togglePlayPause/);
+  assert.match(app, /isLiveSource/);
+  assert.match(native, /seekToLiveEdge/);
+  assert.match(native, /resume\(toLiveEdge = false\)/);
 });
 
 test('keeps MP4-only seek and source routing in the application', () => {

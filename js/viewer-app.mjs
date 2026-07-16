@@ -1,5 +1,5 @@
 import { HlsSource } from './hls-source.mjs?v=viewer-20260715-13';
-import { Mp4Source } from './mp4-source.mjs?v=viewer-20260715-27';
+import { Mp4Source } from './mp4-source.mjs?v=viewer-20260716-1';
 import {
   selectHlsPlaybackEngine,
   selectMp4PlaybackEngine,
@@ -31,6 +31,7 @@ export class ViewerApp {
     this.state = {
       running: false,
       stopped: false,
+      paused: false,
       activeSourceType: null,
       activeUrl: null,
       activeEngine: null,
@@ -67,6 +68,45 @@ export class ViewerApp {
     this.state.stopped = true;
     if (this.state.activeEngine === 'native') this.nativePlayer.stop();
     this.ui.setStatus('Đang dừng…', 'loading');
+  }
+
+  // Live (HLS) vs playback (MP4) is decided by the active source type: HLS is a
+  // live stream, MP4 is on-demand playback.
+  isLiveSource() {
+    return this.state.activeSourceType === 'hls';
+  }
+
+  togglePlayPause() {
+    if (!this.state.running) return;
+    return this.state.paused ? this.resumePlayback() : this.pausePlayback();
+  }
+
+  pausePlayback() {
+    if (this.state.paused) return;
+    this.state.paused = true;
+    this.ui.setPlayPauseState(true);
+    if (this.state.activeEngine === 'native') this.nativePlayer.pause();
+    // FFmpeg path: the render loop reads state.paused and stops consuming the
+    // decoded queue; producers self-throttle once the queue fills.
+    this.ui.setStatus('Đã tạm dừng', 'ok');
+  }
+
+  async resumePlayback() {
+    if (!this.state.paused) return;
+    this.state.paused = false;
+    this.ui.setPlayPauseState(false);
+
+    if (this.state.activeEngine === 'native') {
+      // Live → jump to the newest buffered frame; playback → resume in place.
+      try {
+        await this.nativePlayer.resume(this.isLiveSource());
+      } catch (error) {
+        this.ui.log('Không phát lại được: ' + error.message, 'warn');
+      }
+    }
+    // FFmpeg live resume drops the stale queue to the newest frame; this is
+    // handled by the render loop when it wakes from the paused state.
+    this.ui.setStatus('Đang phát', 'ok');
   }
 
   seek(value) {
@@ -197,8 +237,30 @@ export class ViewerApp {
       stats.completed = true;
     });
 
+    let wasPaused = false;
     while (!this.state.stopped && (!stats.completed || decodedQueue.length > 0)) {
       if (stats.error) break;
+
+      if (this.state.paused) {
+        // Idle while paused. Producers keep the queue capped: MP4 blocks (so we
+        // resume on the next unshown frame), HLS drops the oldest (so the queue
+        // trails the live edge).
+        wasPaused = true;
+        await this.sleep(50);
+        continue;
+      }
+      if (wasPaused) {
+        wasPaused = false;
+        // Live resume → skip everything buffered while paused and show the
+        // newest decoded segment. Playback resume keeps the queue untouched so
+        // it continues from the next frame.
+        if (this.isLiveSource() && decodedQueue.length > 1) {
+          const dropped = decodedQueue.length - 1;
+          decodedQueue.splice(0, dropped);
+          stats.droppedSegments += dropped;
+        }
+      }
+
       if (decodedQueue.length === 0) {
         await this.sleep(20);
         continue;
@@ -352,6 +414,7 @@ export class ViewerApp {
   cleanup(text = 'Đã dừng', state = '') {
     this.state.running = false;
     this.state.stopped = false;
+    this.state.paused = false;
     this.state.activeSourceType = null;
     this.state.activeUrl = null;
     this.state.activeEngine = null;

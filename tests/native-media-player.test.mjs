@@ -256,6 +256,42 @@ test('recovers a fatal hls.js network error after startup', async () => {
   assert.equal(player.getError(), null);
 });
 
+test('pauses without touching position, resumes playback in place for VOD', async () => {
+  const video = new FakeVideo();
+  video.currentTime = 8;
+  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls });
+
+  player.pause();
+  assert.equal(video.paused, true);
+  assert.equal(video.currentTime, 8);
+
+  await player.resume(false);
+  assert.equal(video.currentTime, 8);
+  assert.equal(video.playCount, 1);
+});
+
+test('resume to live edge jumps to the newest seekable range', async () => {
+  const video = new FakeVideo();
+  video.currentTime = 2;
+  video.seekable = { length: 1, end: () => 42 };
+  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls });
+
+  await player.resume(true);
+  assert.equal(video.currentTime, 42);
+  assert.equal(video.playCount, 1);
+});
+
+test('resume to live edge falls back to the buffered range', async () => {
+  const video = new FakeVideo();
+  video.currentTime = 2;
+  video.seekable = { length: 0, end: () => 0 };
+  video.buffered = { length: 1, end: () => 30 };
+  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls });
+
+  player.seekToLiveEdge();
+  assert.equal(video.currentTime, 30);
+});
+
 test('reports hls.js and native HLS capabilities', () => {
   const player = new NativeMediaPlayer({
     video: new FakeVideo(),

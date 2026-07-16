@@ -5,6 +5,7 @@ export class ViewerUI {
     this.nativeVideo = document.getElementById('nativeVideo');
     this.urlInput = document.getElementById('urlInput');
     this.loadButton = document.getElementById('loadBtn');
+    this.playPauseButton = document.getElementById('playPauseBtn');
     this.stopButton = document.getElementById('stopBtn');
     this.seekInput = document.getElementById('seekInput');
     this.seekButton = document.getElementById('seekBtn');
@@ -53,9 +54,16 @@ export class ViewerUI {
   setPlaybackControls(running, sourceType = null) {
     this.loadButton.disabled = running;
     this.stopButton.disabled = !running;
+    this.playPauseButton.disabled = !running;
+    if (!running) this.setPlayPauseState(false);
     const canSeek = running && sourceType === 'mp4';
     this.seekInput.disabled = !canSeek;
     this.seekButton.disabled = !canSeek;
+  }
+
+  // paused=false → showing "Tạm dừng" (playing); paused=true → showing "Phát"
+  setPlayPauseState(paused) {
+    this.playPauseButton.textContent = paused ? 'Phát' : 'Tạm dừng';
   }
 
   setReady() {
@@ -85,6 +93,10 @@ export class ViewerUI {
 
   bindStop(handler) {
     this.stopButton.addEventListener('click', handler);
+  }
+
+  bindPlayPause(handler) {
+    this.playPauseButton.addEventListener('click', handler);
   }
 
   bindSeek(handler) {

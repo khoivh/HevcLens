@@ -1,8 +1,8 @@
-import { VIEWER_CONFIG } from './config.mjs?v=viewer-20260715-27';
-import { FfmpegDecoder } from './ffmpeg-decoder.mjs?v=viewer-20260715-27';
-import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260715-27';
-import { ViewerUI } from './ui.mjs?v=viewer-20260715-27';
-import { ViewerApp } from './viewer-app.mjs?v=viewer-20260715-27';
+import { VIEWER_CONFIG } from './config.mjs?v=viewer-20260716-1';
+import { FfmpegDecoder } from './ffmpeg-decoder.mjs?v=viewer-20260716-1';
+import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260716-1';
+import { ViewerUI } from './ui.mjs?v=viewer-20260716-1';
+import { ViewerApp } from './viewer-app.mjs?v=viewer-20260716-1';
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -74,6 +74,7 @@ window.addEventListener('load', () => {
 
   ui.bindLoad(url => app.load(url));
   ui.bindStop(() => app.stop());
+  ui.bindPlayPause(() => app.togglePlayPause());
   ui.bindSeek(value => app.seek(value));
 
   app.initialize().catch(error => {
