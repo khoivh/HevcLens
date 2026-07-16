@@ -18,6 +18,24 @@
     return pathname.endsWith('.mp4') ? 'mp4' : 'hls';
   }
 
+  // True only when the URL path clearly names a media container, so the type can
+  // be trusted from the URL alone. Otherwise (e.g. .../replay?type=h264) the
+  // caller should probe the Content-Type instead of assuming HLS.
+  function hasExplicitMediaExtension(url) {
+    const pathname = new URL(url, 'http://localhost').pathname.toLowerCase();
+    return pathname.endsWith('.mp4') || pathname.endsWith('.m3u8');
+  }
+
+  // Maps a response Content-Type to a source type, or null when it says nothing
+  // useful (so the caller keeps its existing fallback).
+  function sourceTypeFromContentType(contentType) {
+    const value = String(contentType || '').toLowerCase();
+    if (!value) return null;
+    if (value.includes('mpegurl')) return 'hls';
+    if (value.includes('mp4')) return 'mp4';
+    return null;
+  }
+
   function getErrorMessage(error, fallback) {
     if (error && typeof error.message === 'string' && error.message) {
       return error.message;
@@ -246,6 +264,8 @@
     chooseNextRangeOffset,
     detectSourceType,
     getErrorMessage,
+    hasExplicitMediaExtension,
+    sourceTypeFromContentType,
     isFfmpegMemoryError,
     parseContentRangeTotal,
     parseSeekSeconds,

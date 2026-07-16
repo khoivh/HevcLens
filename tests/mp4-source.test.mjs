@@ -12,14 +12,10 @@ function createSource(codec) {
     },
   };
   const fetchImpl = async (url, options = {}) => {
-    if (options.method === 'HEAD') {
-      return {
-        ok: true,
-        headers: { get: name => name === 'Content-Length' ? '1' : null },
-      };
-    }
+    // Ranged GET used both for the size probe (bytes=0-0) and byte ranges.
     return {
       status: 206,
+      headers: { get: name => name === 'Content-Range' ? 'bytes 0-0/1' : null },
       arrayBuffer: async () => new ArrayBuffer(1),
     };
   };
@@ -28,13 +24,44 @@ function createSource(codec) {
     fetchImpl,
     decoder: {},
     ui: { log() {} },
-    utils: { chooseNextRangeOffset: () => 1 },
+    utils: {
+      chooseNextRangeOffset: () => 1,
+      parseContentRangeTotal: value => parseInt(String(value).split('/')[1], 10),
+    },
     config: { mp4RangeBytes: 1, mp4boxModuleUrl: '/mp4box.js' },
     sleep: async () => {},
     isStopped: () => false,
     loadMp4Box: async () => ({ createFile: () => mp4box }),
   });
 }
+
+test('fetchSize reads total size from a ranged GET when HEAD is unsupported', async () => {
+  const requests = [];
+  const source = new Mp4Source({
+    fetchImpl: async (url, options = {}) => {
+      requests.push(options);
+      return {
+        status: 206,
+        headers: {
+          get: name => name === 'Content-Range' ? 'bytes 0-0/6971777' : null,
+        },
+      };
+    },
+    decoder: {},
+    ui: { log() {} },
+    utils: { parseContentRangeTotal: value => parseInt(String(value).split('/')[1], 10) },
+    config: {},
+    sleep: async () => {},
+    isStopped: () => false,
+    loadMp4Box: async () => ({}),
+  });
+
+  const size = await source.fetchSize('http://c/api/video/download?x=1');
+  assert.equal(size, 6971777);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, undefined, 'must not use HEAD');
+  assert.equal(requests[0].headers.Range, 'bytes=0-0');
+});
 
 test('probes an AVC track without rejecting it as non-HEVC', async () => {
   assert.equal(

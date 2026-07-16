@@ -9,6 +9,8 @@ const {
   chooseNextRangeOffset,
   detectSourceType,
   getErrorMessage,
+  hasExplicitMediaExtension,
+  sourceTypeFromContentType,
   isFfmpegMemoryError,
   parseContentRangeTotal,
   parseSeekSeconds,
@@ -109,6 +111,26 @@ test('detects fatal WASM memory errors without treating normal abort logs as fat
 test('detects HLS and direct MP4 sources', () => {
   assert.equal(detectSourceType('http://camera/live/index.m3u8?token=x'), 'hls');
   assert.equal(detectSourceType('http://camera/archive/video.mp4?token=x'), 'mp4');
+});
+
+test('hasExplicitMediaExtension only trusts a real .mp4/.m3u8 path', () => {
+  assert.equal(hasExplicitMediaExtension('http://c/video.mp4'), true);
+  assert.equal(hasExplicitMediaExtension('http://c/live/index.m3u8?x=1'), true);
+  // No media extension — the type must be probed, not guessed from the URL.
+  assert.equal(hasExplicitMediaExtension('http://c/events/abc/replay?type=h264'), false);
+  assert.equal(hasExplicitMediaExtension('http://c/events/abc/replay'), false);
+});
+
+test('sourceTypeFromContentType maps a Content-Type to a source type', () => {
+  assert.equal(sourceTypeFromContentType('video/mp4'), 'mp4');
+  assert.equal(sourceTypeFromContentType('video/mp4; charset=utf-8'), 'mp4');
+  assert.equal(sourceTypeFromContentType('application/vnd.apple.mpegurl'), 'hls');
+  assert.equal(sourceTypeFromContentType('application/x-mpegURL'), 'hls');
+  assert.equal(sourceTypeFromContentType('audio/mpegurl'), 'hls');
+  // Unknown or missing Content-Type yields null so the caller can fall back.
+  assert.equal(sourceTypeFromContentType('application/octet-stream'), null);
+  assert.equal(sourceTypeFromContentType(''), null);
+  assert.equal(sourceTypeFromContentType(null), null);
 });
 
 test('parses total file size from Content-Range', () => {

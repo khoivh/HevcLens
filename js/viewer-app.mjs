@@ -1,5 +1,5 @@
 import { HlsSource } from './hls-source.mjs?v=viewer-20260715-13';
-import { Mp4Source } from './mp4-source.mjs?v=viewer-20260715-25';
+import { Mp4Source } from './mp4-source.mjs?v=viewer-20260715-27';
 import {
   selectHlsPlaybackEngine,
   selectMp4PlaybackEngine,
@@ -95,7 +95,7 @@ export class ViewerApp {
     this.ui.setStatus('Đang phân tích playlist…', 'loading');
     this.ui.log('Bắt đầu stream: ' + masterUrl);
 
-    const sourceType = this.utils.detectSourceType(masterUrl);
+    const sourceType = await this.resolveSourceType(masterUrl);
     const seekSeconds = sourceType === 'mp4' ? (startSeconds || 0) : 0;
     this.state.activeSourceType = sourceType;
     this.state.activeUrl = masterUrl;
@@ -285,6 +285,34 @@ export class ViewerApp {
       throw new Error('Native HLS kết thúc sớm');
     }
     this.cleanup();
+  }
+
+  // URLs with a .mp4/.m3u8 extension are trusted from the string alone. For an
+  // extensionless URL (e.g. .../replay?type=h264) we HEAD-probe the Content-Type
+  // so a direct MP4 is routed to the native <video> path instead of being
+  // mis-parsed as an HLS playlist. On any probe failure we keep the old guess.
+  async resolveSourceType(url) {
+    if (this.utils.hasExplicitMediaExtension(url)) {
+      return this.utils.detectSourceType(url);
+    }
+    try {
+      // 1-byte ranged GET, not HEAD: some servers reject HEAD (405) but still
+      // return the Content-Type on a ranged GET.
+      const response = await this.fetch(url, {
+        cache: 'no-store',
+        headers: { Range: 'bytes=0-0' },
+      });
+      const probed = this.utils.sourceTypeFromContentType(
+        response.headers?.get?.('Content-Type'),
+      );
+      if (probed) {
+        this.ui.log('Nguồn nhận diện qua Content-Type: ' + probed);
+        return probed;
+      }
+    } catch (error) {
+      this.ui.log('Không probe được Content-Type: ' + error.message, 'warn');
+    }
+    return this.utils.detectSourceType(url);
   }
 
   createSource(sourceType) {

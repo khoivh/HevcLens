@@ -9,11 +9,11 @@ const read = relativePath => fs.readFileSync(path.join(root, relativePath), 'utf
 test('HTML loads compatibility libraries and one application module', () => {
   const html = read('h265-camera-viewer.html');
 
-  assert.match(html, /<script src="\/h265-viewer-utils\.js\?v=20260621-3"><\/script>/);
-  assert.match(html, /<script src="\/h265-yuv-webgl\.js\?v=20260621-3"><\/script>/);
+  assert.match(html, /<script src="\/h265-viewer-utils\.js\?v=20260621-4"><\/script>/);
+  assert.match(html, /<script src="\/h265-yuv-webgl\.js\?v=20260621-4"><\/script>/);
   assert.match(html, /<script src="\/static\/ffmpeg\/ffmpeg\.js"><\/script>/);
   assert.match(html, /<script src="\/static\/hls\/hls\.min\.js"><\/script>/);
-  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260715-25"><\/script>/);
+  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260715-27"><\/script>/);
   assert.match(html, /<video id="nativeVideo"/);
   assert.match(html, /H264\/HEVC Camera Viewer/);
   assert.equal(html.includes('async function runLiveLoop'), false);

@@ -20,14 +20,22 @@ export class Mp4Source {
   }
 
   async fetchSize(mp4Url) {
-    const response = await this.fetch(mp4Url, { method: 'HEAD', cache: 'no-store' });
-    if (!response.ok) {
-      throw new Error('HTTP ' + response.status + ' khi đọc metadata MP4');
+    // Probe the total size with a 1-byte ranged GET instead of HEAD: some servers
+    // reject HEAD (405) but answer GET Range with 206 + Content-Range, which
+    // carries the full size (bytes 0-0/TOTAL).
+    const response = await this.fetch(mp4Url, {
+      cache: 'no-store',
+      headers: { Range: 'bytes=0-0' },
+    });
+    if (response.status !== 206) {
+      throw new Error('Server phải trả HTTP 206 cho Range request, nhận ' + response.status);
     }
 
-    const totalSize = parseInt(response.headers.get('Content-Length'), 10);
+    const totalSize = this.utils.parseContentRangeTotal(
+      response.headers.get('Content-Range'),
+    );
     if (!Number.isFinite(totalSize) || totalSize <= 0) {
-      throw new Error('Nginx không trả Content-Length hợp lệ cho MP4');
+      throw new Error('Server không trả Content-Range hợp lệ cho MP4');
     }
     return totalSize;
   }

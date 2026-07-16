@@ -18,7 +18,13 @@ function createUi() {
   };
 }
 
-function createApp({ source, nativePlayer, config = {}, now = () => performance.now() }) {
+function createApp({
+  source,
+  nativePlayer,
+  config = {},
+  now = () => performance.now(),
+  fetchImpl = async () => {},
+}) {
   const ui = createUi();
   const app = new ViewerApp({
     ui,
@@ -27,13 +33,46 @@ function createApp({ source, nativePlayer, config = {}, now = () => performance.
     nativePlayer,
     utils: viewerUtils,
     config: { targetFps: 25, maxQueueSegments: 1, ...config },
-    fetchImpl: async () => {},
+    fetchImpl,
     sleep: async () => {},
     sourceFactory: () => source,
     now,
   });
   return { app, ui };
 }
+
+test('resolveSourceType trusts an explicit .mp4/.m3u8 URL without probing', async () => {
+  let probeCalls = 0;
+  const fetchImpl = async () => { probeCalls++; return { headers: { get: () => 'video/mp4' } }; };
+  const { app } = createApp({ source: {}, nativePlayer: {}, fetchImpl });
+
+  assert.equal(await app.resolveSourceType('http://c/video.mp4'), 'mp4');
+  assert.equal(await app.resolveSourceType('http://c/live/index.m3u8'), 'hls');
+  assert.equal(probeCalls, 0, 'explicit extensions must not trigger a probe');
+});
+
+test('resolveSourceType probes an extensionless URL with a ranged GET (not HEAD)', async () => {
+  const fetchImpl = async (url, options) => {
+    assert.notEqual(options.method, 'HEAD', 'must not use HEAD');
+    assert.equal(options.headers.Range, 'bytes=0-0');
+    return { headers: { get: name => name === 'Content-Type' ? 'video/mp4' : null } };
+  };
+  const { app } = createApp({ source: {}, nativePlayer: {}, fetchImpl });
+
+  assert.equal(
+    await app.resolveSourceType('http://c/events/abc/replay?type=h264'),
+    'mp4',
+  );
+});
+
+test('resolveSourceType falls back to the URL guess when the probe fails', async () => {
+  const fetchImpl = async () => { throw new Error('network down'); };
+  const { app } = createApp({ source: {}, nativePlayer: {}, fetchImpl });
+
+  // detectSourceType defaults an extensionless URL to hls; the failed probe
+  // must not change that.
+  assert.equal(await app.resolveSourceType('http://c/events/abc/replay'), 'hls');
+});
 
 test('routes AVC MP4 to the native media player', async () => {
   const calls = [];

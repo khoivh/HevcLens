@@ -1,8 +1,8 @@
-import { VIEWER_CONFIG } from './config.mjs?v=viewer-20260715-25';
-import { FfmpegDecoder } from './ffmpeg-decoder.mjs?v=viewer-20260715-25';
-import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260715-25';
-import { ViewerUI } from './ui.mjs?v=viewer-20260715-25';
-import { ViewerApp } from './viewer-app.mjs?v=viewer-20260715-25';
+import { VIEWER_CONFIG } from './config.mjs?v=viewer-20260715-27';
+import { FfmpegDecoder } from './ffmpeg-decoder.mjs?v=viewer-20260715-27';
+import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260715-27';
+import { ViewerUI } from './ui.mjs?v=viewer-20260715-27';
+import { ViewerApp } from './viewer-app.mjs?v=viewer-20260715-27';
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
