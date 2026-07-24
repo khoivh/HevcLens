@@ -1,12 +1,13 @@
 # HevcLens
 
-**HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 HLS or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available, while HEVC retains the FFmpeg WebAssembly and WebGL fallback—no server-side transcoding is required.
+**HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 WebRTC, HLS, or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available, while HEVC HLS/MP4 retains the FFmpeg WebAssembly and WebGL fallback—no server-side transcoding is required.
 
 > Browsers do not need native HEVC playback support. HevcLens does not pass H.265 to an HTML `<video>` element; it performs software decoding inside `ffmpeg.wasm` and draws the decoded frames on a WebGL canvas.
 
 ## Features
 
 - Plays live **HLS with fragmented MP4 (fMP4)** segments.
+- Plays MediaMTX WebRTC streams through its WHEP endpoint with URL credentials.
 - Plays H264 HLS through hls.js/MSE or native HLS, with FFmpeg fallback.
 - Opens direct H264 MP4 tracks (`avc1`, `avc3`) with native `<video>` playback.
 - Opens direct HEVC MP4 tracks (`hvc1`, `hev1`) through bounded HTTP Range requests and FFmpeg.
@@ -19,6 +20,26 @@
 - Runs without a build step or server-side media processing.
 
 ## Supported Inputs
+
+### WebRTC (MediaMTX/WHEP)
+
+Paste either a MediaMTX stream-page URL or its WHEP endpoint:
+
+```text
+http://user:password@host:8889/camera/
+http://user:password@host:8889/camera/whep
+```
+
+The viewer changes a page URL to `/whep`, sends credentials with HTTP Basic
+authentication, negotiates WebRTC, and attaches the received track to the native
+`<video>` element. If a password contains `@`, percent-encoding it as `%40` is
+recommended, for example `password%40X`.
+
+H264 WebRTC uses the browser's native decoder. H265 WebRTC also requires native
+H265 WebRTC support in the browser/OS. Unlike MP4 and HLS, an unsupported WebRTC
+codec cannot be handed to ffmpeg.wasm after negotiation: the browser rejects the
+codec while creating the peer connection, before JavaScript can access its media
+payload.
 
 ### HLS
 
@@ -145,7 +166,7 @@ Open:
 http://localhost:8765/h265-camera-viewer.html
 ```
 
-Paste either an HLS `.m3u8` URL or a direct `.mp4` URL into the input field, then select **Tải luồng**.
+Paste a MediaMTX WebRTC URL, an HLS `.m3u8` URL, or a direct `.mp4` URL into the input field, then select **Tải luồng**.
 
 For direct MP4 playback, enter an absolute number of seconds and select **Seek MP4** to restart playback from the nearest preceding RAP.
 
@@ -202,6 +223,7 @@ Playback constants and asset locations are centralized in [`js/config.mjs`](js/c
 | `mp4RangeBytes` | `8 * 1024 * 1024` | Size of each direct MP4 Range request |
 | `mp4SegmentSeconds` | `2` | Fallback GOP duration used for MP4 extraction |
 | `maxFfmpegGops` | `100` | Successful GOPs before rotating the FFmpeg worker |
+| `webRtcConnectTimeoutMs` | `10000` | Time allowed for the first WebRTC video track |
 | `ffmpegCorePath` | `/static/ffmpeg-st/` | Single-thread FFmpeg core location |
 | `mp4boxModuleUrl` | `/static/mp4box/mp4box.all.js?v=2.3.0` | MP4Box module location |
 
@@ -221,6 +243,7 @@ hevclens/
 │   ├── mp4-source.mjs          # MP4 Range, MP4Box, and seek pipeline
 │   ├── native-media-player.mjs # HTML video and hls.js lifecycle
 │   ├── playback-routing.mjs    # Codec and capability routing
+│   ├── webrtc-player.mjs       # MediaMTX WHEP signaling and native playback
 │   ├── ui.mjs                  # DOM, status, controls, and logging
 │   └── viewer-app.mjs          # Playback state and source orchestration
 ├── static/

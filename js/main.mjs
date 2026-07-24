@@ -3,6 +3,7 @@ import { FfmpegDecoder } from './ffmpeg-decoder.mjs?v=viewer-20260716-1';
 import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260716-1';
 import { ViewerUI } from './ui.mjs?v=viewer-20260716-1';
 import { ViewerApp } from './viewer-app.mjs?v=viewer-20260716-1';
+import { WebRtcPlayer } from './webrtc-player.mjs?v=viewer-20260724-1';
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -65,6 +66,13 @@ window.addEventListener('load', () => {
       video: ui.nativeVideo,
       HlsClass: globalThis.Hls,
       hlsConfig: VIEWER_CONFIG.hlsConfig,
+    }),
+    webRtcPlayer: new WebRtcPlayer({
+      video: ui.nativeVideo,
+      fetchImpl: window.fetch.bind(window),
+      RTCPeerConnectionClass: globalThis.RTCPeerConnection,
+      RTCSessionDescriptionClass: globalThis.RTCSessionDescription,
+      connectTimeoutMs: VIEWER_CONFIG.webRtcConnectTimeoutMs,
     }),
     utils,
     config: VIEWER_CONFIG,

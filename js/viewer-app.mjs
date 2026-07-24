@@ -4,6 +4,7 @@ import {
   selectHlsPlaybackEngine,
   selectMp4PlaybackEngine,
 } from './playback-routing.mjs?v=viewer-20260715-14';
+import { isWebRtcUrl } from './webrtc-player.mjs?v=viewer-20260724-1';
 
 export class ViewerApp {
   constructor({
@@ -11,6 +12,7 @@ export class ViewerApp {
     decoder,
     renderer,
     nativePlayer,
+    webRtcPlayer = null,
     utils,
     config,
     fetchImpl,
@@ -22,6 +24,7 @@ export class ViewerApp {
     this.decoder = decoder;
     this.renderer = renderer;
     this.nativePlayer = nativePlayer;
+    this.webRtcPlayer = webRtcPlayer;
     this.utils = utils;
     this.config = config;
     this.fetch = fetchImpl;
@@ -66,14 +69,15 @@ export class ViewerApp {
   stop() {
     this.state.restartRequest = null;
     this.state.stopped = true;
-    if (this.state.activeEngine === 'native') this.nativePlayer.stop();
+    if (this.state.activeEngine === 'webrtc') this.webRtcPlayer?.stop();
+    else if (this.state.activeEngine === 'native') this.nativePlayer.stop();
     this.ui.setStatus('Đang dừng…', 'loading');
   }
 
   // Live (HLS) vs playback (MP4) is decided by the active source type: HLS is a
   // live stream, MP4 is on-demand playback.
   isLiveSource() {
-    return this.state.activeSourceType === 'hls';
+    return ['hls', 'webrtc'].includes(this.state.activeSourceType);
   }
 
   togglePlayPause() {
@@ -85,7 +89,8 @@ export class ViewerApp {
     if (this.state.paused) return;
     this.state.paused = true;
     this.ui.setPlayPauseState(true);
-    if (this.state.activeEngine === 'native') this.nativePlayer.pause();
+    if (this.state.activeEngine === 'webrtc') this.webRtcPlayer?.pause();
+    else if (this.state.activeEngine === 'native') this.nativePlayer.pause();
     // FFmpeg path: the render loop reads state.paused and stops consuming the
     // decoded queue; producers self-throttle once the queue fills.
     this.ui.setStatus('Đã tạm dừng', 'ok');
@@ -96,7 +101,13 @@ export class ViewerApp {
     this.state.paused = false;
     this.ui.setPlayPauseState(false);
 
-    if (this.state.activeEngine === 'native') {
+    if (this.state.activeEngine === 'webrtc') {
+      try {
+        await this.webRtcPlayer.resume();
+      } catch (error) {
+        this.ui.log('Không phát lại được: ' + error.message, 'warn');
+      }
+    } else if (this.state.activeEngine === 'native') {
       // Live → jump to the newest buffered frame; playback → resume in place.
       try {
         await this.nativePlayer.resume(this.isLiveSource());
@@ -140,6 +151,11 @@ export class ViewerApp {
     this.state.activeSourceType = sourceType;
     this.state.activeUrl = masterUrl;
     this.ui.setPlaybackControls(true, sourceType);
+
+    if (sourceType === 'webrtc') {
+      await this.runWebRtcPlayback(masterUrl);
+      return;
+    }
 
     let sourceUrl = masterUrl;
     const source = this.createSource(sourceType);
@@ -349,11 +365,41 @@ export class ViewerApp {
     this.cleanup();
   }
 
+  async runWebRtcPlayback(url) {
+    if (!this.webRtcPlayer?.isSupported()) {
+      this.cleanup('Trình duyệt không hỗ trợ WebRTC', 'error');
+      return;
+    }
+    this.state.activeEngine = 'webrtc';
+    this.ui.showNativeOutput();
+    this.ui.setStatus('Đang kết nối MediaMTX WHEP…', 'loading');
+    this.ui.log('Pipeline WEBRTC: MediaMTX WHEP → native video');
+
+    try {
+      const codec = await this.webRtcPlayer.play(url);
+      const label = codec === 'H264' ? 'H264 native' : codec + ' native';
+      this.ui.setStatus('Live WebRTC ' + label, 'ok');
+      this.ui.log('WebRTC negotiated codec: ' + codec);
+      while (!this.state.stopped && !this.webRtcPlayer.getError()) {
+        await this.sleep(100);
+      }
+      const error = this.webRtcPlayer.getError();
+      if (error && !this.state.stopped) throw error;
+      this.webRtcPlayer.stop();
+      this.cleanup();
+    } catch (error) {
+      this.webRtcPlayer.stop();
+      this.ui.log('Lỗi WebRTC: ' + error.message, 'error');
+      this.cleanup('Lỗi phát WebRTC', 'error');
+    }
+  }
+
   // URLs with a .mp4/.m3u8 extension are trusted from the string alone. For an
   // extensionless URL (e.g. .../replay?type=h264) we HEAD-probe the Content-Type
   // so a direct MP4 is routed to the native <video> path instead of being
   // mis-parsed as an HLS playlist. On any probe failure we keep the old guess.
   async resolveSourceType(url) {
+    if (isWebRtcUrl(url)) return 'webrtc';
     if (this.utils.hasExplicitMediaExtension(url)) {
       return this.utils.detectSourceType(url);
     }

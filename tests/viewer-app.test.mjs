@@ -75,6 +75,18 @@ test('resolveSourceType falls back to the URL guess when the probe fails', async
   assert.equal(await app.resolveSourceType('http://c/events/abc/replay'), 'hls');
 });
 
+test('recognizes a MediaMTX port 8889 URL as WebRTC without probing', async () => {
+  let probeCalls = 0;
+  const fetchImpl = async () => { probeCalls++; };
+  const { app } = createApp({ source: {}, nativePlayer: {}, fetchImpl });
+
+  assert.equal(
+    await app.resolveSourceType('http://user:pass@camera:8889/live/'),
+    'webrtc',
+  );
+  assert.equal(probeCalls, 0);
+});
+
 test('routes AVC MP4 to the native media player', async () => {
   const calls = [];
   const source = { probeCodec: async () => 'avc1.640028' };

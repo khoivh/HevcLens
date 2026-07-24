@@ -18,6 +18,7 @@ const HLS_CONFIG = Object.freeze({
 
 export const VIEWER_CONFIG = Object.freeze({
   targetFps: 25,
+  webRtcConnectTimeoutMs: 10000,
   maxQueueSegments: 1,
   // Smaller ranges reach the first decodable GOP with far fewer bytes: the moov
   // is small (parses in ~20ms) and mp4box jumps the fetch cursor to the seek
