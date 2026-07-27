@@ -7,6 +7,7 @@ export class Mp4Source {
     config,
     sleep,
     isStopped,
+    isPaused = () => false,
     loadMp4Box = url => import(url),
   }) {
     this.fetch = fetchImpl;
@@ -16,14 +17,32 @@ export class Mp4Source {
     this.config = config;
     this.sleep = sleep;
     this.isStopped = isStopped;
+    this.isPaused = isPaused;
     this.loadMp4Box = loadMp4Box;
+  }
+
+  request(url, options = {}) {
+    const parsed = new URL(url, globalThis.location?.href || 'http://localhost/');
+    if (!parsed.username) return this.fetch(url, options);
+    if (globalThis.location?.origin) {
+      const proxyUrl = globalThis.location.origin +
+        '/api/media-proxy?url=' + encodeURIComponent(parsed.href);
+      return this.fetch(proxyUrl, options);
+    }
+    const headers = new Headers(options.headers || {});
+    const credentials = decodeURIComponent(parsed.username) + ':' +
+      decodeURIComponent(parsed.password);
+    headers.set('Authorization', 'Basic ' + btoa(credentials));
+    parsed.username = '';
+    parsed.password = '';
+    return this.fetch(parsed.href, { ...options, headers });
   }
 
   async fetchSize(mp4Url) {
     // Probe the total size with a 1-byte ranged GET instead of HEAD: some servers
     // reject HEAD (405) but answer GET Range with 206 + Content-Range, which
     // carries the full size (bytes 0-0/TOTAL).
-    const response = await this.fetch(mp4Url, {
+    const response = await this.request(mp4Url, {
       cache: 'no-store',
       headers: { Range: 'bytes=0-0' },
     });
@@ -41,7 +60,7 @@ export class Mp4Source {
   }
 
   async fetchRange(mp4Url, start, end) {
-    const response = await this.fetch(mp4Url, {
+    const response = await this.request(mp4Url, {
       cache: 'no-store',
       headers: { Range: 'bytes=' + start + '-' + end },
     });
@@ -180,30 +199,39 @@ export class Mp4Source {
 
     const decodeGroup = async (samples) => {
       const startedAt = Date.now();
-      const decoded = await this.decoder.decodeHevcSamples(
-        samples,
-        segmentIndex++,
-        sourceFps,
-        true,
-      );
-      decoded.decodeMs = Date.now() - startedAt;
+      if (!this.decoder.feedMp4SampleAsync) {
+        const decoded = await this.decoder.decodeHevcSamples(
+          samples,
+          segmentIndex++,
+          sourceFps,
+          true,
+        );
+        decoded.decodeMs = Date.now() - startedAt;
+        decodedQueue.push(decoded);
+        return;
+      }
+      const frameInterval = 1000 / Math.max(1, sourceFps);
+      for (const sample of samples) {
+        if (this.isStopped()) return;
+        while (this.isPaused() && !this.isStopped()) await this.sleep(20);
+        const accepted = await this.decoder.feedMp4SampleAsync(sample, {
+          sleep: this.sleep,
+          isStopped: this.isStopped,
+        });
+        if (!accepted) throw new Error('libavcodec không nhận HEVC access unit');
+        stats.renderedFrames = (stats.renderedFrames || 0) + 1;
+        await this.sleep(frameInterval);
+      }
+      segmentIndex++;
       if (!firstDecodeLogged) {
         firstDecodeLogged = true;
-        timeLog('first GOP decoded (decode itself ' + decoded.decodeMs + 'ms)');
+        timeLog('first access units queued to libavcodec (+' +
+          (Date.now() - startedAt) + 'ms)');
       }
-      decodedQueue.push(decoded);
     };
 
     const drainSegments = async () => {
       while (pendingSampleGroups.length > 0 && !this.isStopped()) {
-        while (
-          decodedQueue.length >= this.config.maxQueueSegments &&
-          !this.isStopped()
-        ) {
-          await this.sleep(20);
-        }
-        if (this.isStopped()) return;
-
         const sampleGroup = pendingSampleGroups.shift();
         await decodeGroup(sampleGroup.samples);
 

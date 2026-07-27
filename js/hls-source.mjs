@@ -79,6 +79,11 @@ function isMasterPlaylist(playlistText) {
   return playlistText.includes('#EXT-X-STREAM-INF');
 }
 
+export function codecFromPlaylist(playlistText) {
+  const match = String(playlistText || '').match(/\bCODECS="([^"]+)"/i);
+  return match ? match[1].split(',')[0].trim() : null;
+}
+
 export function mediaSegmentCount(playlistText, playlistUrl) {
   if (!playlistText.trim().startsWith('#EXTM3U')) return false;
   if (isMasterPlaylist(playlistText)) return 0;
@@ -103,13 +108,41 @@ export function segmentExtension(url) {
 }
 
 export class HlsSource {
-  constructor({ fetchImpl, decoder, ui, config, sleep, isStopped }) {
+  constructor({
+    fetchImpl,
+    decoder,
+    ui,
+    config,
+    sleep,
+    isStopped,
+    isPaused = () => false,
+    loadMp4Box = url => import(url),
+  }) {
     this.fetch = fetchImpl;
     this.decoder = decoder;
     this.ui = ui;
     this.config = config;
     this.sleep = sleep;
     this.isStopped = isStopped;
+    this.isPaused = isPaused;
+    this.loadMp4Box = loadMp4Box;
+    this.mp4box = null;
+    this.mp4Offset = 0;
+    this.pendingSamples = [];
+    this.mp4Error = null;
+    this.codec = null;
+  }
+
+  request(url, options = {}) {
+    const parsed = new URL(url, globalThis.location?.href || 'http://localhost/');
+    if (!parsed.username) return this.fetch(url, options);
+    const headers = new Headers(options.headers || {});
+    const credentials = decodeURIComponent(parsed.username) + ':' +
+      decodeURIComponent(parsed.password);
+    headers.set('Authorization', 'Basic ' + btoa(credentials));
+    parsed.username = '';
+    parsed.password = '';
+    return this.fetch(parsed.href, { ...options, headers });
   }
 
   async resolveMediaPlaylist(masterUrl) {
@@ -124,21 +157,23 @@ export class HlsSource {
 
     for (let attempt = 1; attempt <= maxAttempts && !this.isStopped(); attempt++) {
       try {
-        const response = await this.fetch(playlistUrl, { cache: 'no-store' });
+        const response = await this.request(playlistUrl, { cache: 'no-store' });
         if (!response.ok) throw new Error('HTTP ' + response.status + ' fetching playlist');
 
         const playlistText = await response.text();
+        this.codec = codecFromPlaylist(playlistText) || this.codec;
         if (!playlistText.trim().startsWith('#EXTM3U')) {
           throw new Error('playlist chưa sẵn sàng');
         }
 
         const mediaUrl = parseMasterPlaylist(playlistText, playlistUrl);
         if (mediaUrl) {
-          const mediaResponse = await this.fetch(mediaUrl, { cache: 'no-store' });
+          const mediaResponse = await this.request(mediaUrl, { cache: 'no-store' });
           if (!mediaResponse.ok) {
             throw new Error('HTTP ' + mediaResponse.status + ' fetching media playlist');
           }
           const mediaText = await mediaResponse.text();
+          this.codec = codecFromPlaylist(mediaText) || this.codec;
           if (!hasPlayableMediaPlaylist(mediaText, mediaUrl, minSegments)) {
             throw new Error('media playlist chưa đủ segment');
           }
@@ -208,7 +243,7 @@ export class HlsSource {
 
   async fetchPlaylist(mediaUrl) {
     try {
-      const response = await this.fetch(mediaUrl, { cache: 'no-store' });
+      const response = await this.request(mediaUrl, { cache: 'no-store' });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       return await response.text();
     } catch (error) {
@@ -221,7 +256,7 @@ export class HlsSource {
   async fetchInit(initUrl) {
     try {
       this.ui.log('Fetching init: ' + initUrl.split('/').pop());
-      const response = await this.fetch(initUrl, { cache: 'no-store' });
+      const response = await this.request(initUrl, { cache: 'no-store' });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       return Array.from(new Uint8Array(await response.arrayBuffer()));
     } catch (error) {
@@ -234,30 +269,102 @@ export class HlsSource {
   async decodeSegment(segmentUrl, initBytes, segmentIndex, decodedQueue, stats) {
     try {
       const startedAt = Date.now();
-      const response = await this.fetch(segmentUrl, { cache: 'no-store' });
+      const response = await this.request(segmentUrl, { cache: 'no-store' });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const segmentBytes = new Uint8Array(await response.arrayBuffer());
-      const decoded = initBytes
-        ? await this.decoder.decodeFmp4Segment(
-          new Uint8Array(initBytes),
-          segmentBytes,
-          segmentIndex,
-        )
-        : await this.decoder.decodeHlsSegment(
-          segmentBytes,
-          segmentIndex,
-          segmentExtension(segmentUrl),
-        );
-      decoded.decodeMs = Date.now() - startedAt;
-
-      while (decodedQueue.length >= this.config.maxQueueSegments) {
-        decodedQueue.shift();
-        stats.droppedSegments++;
+      if (!this.decoder.feedMp4SampleAsync) {
+        const decoded = initBytes
+          ? await this.decoder.decodeFmp4Segment(
+            new Uint8Array(initBytes),
+            segmentBytes,
+            segmentIndex,
+          )
+          : await this.decoder.decodeHlsSegment(
+            segmentBytes,
+            segmentIndex,
+            segmentExtension(segmentUrl),
+          );
+        decoded.decodeMs = Date.now() - startedAt;
+        while (decodedQueue.length >= this.config.maxQueueSegments) {
+          decodedQueue.shift();
+          stats.droppedSegments++;
+        }
+        decodedQueue.push(decoded);
+        return;
       }
-      decodedQueue.push(decoded);
+      if (!initBytes || segmentExtension(segmentUrl) === 'ts') {
+        throw new Error(
+          'HLS MPEG-TS H265 không được hỗ trợ bởi pipeline libavcodec; ' +
+          'hãy dùng HLS fMP4 có EXT-X-MAP',
+        );
+      }
+      await this.decodeFmp4Segment(
+        new Uint8Array(initBytes),
+        segmentBytes,
+        stats,
+      );
+      stats.lastDecodeMs = Date.now() - startedAt;
     } catch (error) {
       const name = segmentUrl.split('/').pop().split('?')[0];
       this.ui.log('Lỗi decode ' + name + ': ' + error.message, 'error');
+    }
+  }
+
+  async ensureFmp4Demuxer(initBytes) {
+    if (this.mp4box) return;
+    const { createFile } = await this.loadMp4Box(this.config.mp4boxModuleUrl);
+    this.mp4box = createFile();
+    this.mp4box.onError = error => {
+      this.mp4Error = new Error('MP4Box HLS: ' + error);
+    };
+    this.mp4box.onReady = info => {
+      const track = info.tracks.find(item =>
+        item.video && /^(hvc1|hev1)/i.test(item.codec)
+      );
+      if (!track) {
+        this.mp4Error = new Error('HLS fMP4 không có track H265/HEVC');
+        return;
+      }
+      this.mp4box.setExtractionOptions(track.id, null, {
+        nbSamples: 1000,
+        rapAlignement: false,
+      });
+      this.mp4box.start();
+    };
+    this.mp4box.onSamples = (id, user, samples) => {
+      this.pendingSamples.push(...samples.map(sample => ({
+        ...sample,
+        data: sample.data.slice(),
+      })));
+      const last = samples[samples.length - 1];
+      if (last) this.mp4box.releaseUsedSamples(id, last.number + 1);
+    };
+    const initBuffer = initBytes.slice().buffer;
+    initBuffer.fileStart = 0;
+    this.mp4Offset = initBuffer.byteLength;
+    this.mp4box.appendBuffer(initBuffer);
+    if (this.mp4Error) throw this.mp4Error;
+  }
+
+  async decodeFmp4Segment(initBytes, segmentBytes, stats) {
+    await this.ensureFmp4Demuxer(initBytes);
+    const buffer = segmentBytes.slice().buffer;
+    buffer.fileStart = this.mp4Offset;
+    this.mp4Offset += buffer.byteLength;
+    this.mp4box.appendBuffer(buffer);
+    if (this.mp4Error) throw this.mp4Error;
+
+    const frameInterval = 1000 / Math.max(1, this.config.targetFps);
+    while (this.pendingSamples.length && !this.isStopped()) {
+      while (this.isPaused() && !this.isStopped()) await this.sleep(20);
+      const sample = this.pendingSamples.shift();
+      const accepted = await this.decoder.feedMp4SampleAsync(sample, {
+        sleep: this.sleep,
+        isStopped: this.isStopped,
+      });
+      if (!accepted) throw new Error('libavcodec không nhận HEVC access unit HLS');
+      stats.renderedFrames = (stats.renderedFrames || 0) + 1;
+      await this.sleep(frameInterval);
     }
   }
 }

@@ -152,6 +152,27 @@ test('plays HLS through hls.js and destroys it on stop', async () => {
   assert.equal(hls.destroyed, true);
 });
 
+test('moves URL credentials into the hls.js Authorization header', async () => {
+  const video = new FakeVideo();
+  const player = new NativeMediaPlayer({ video, HlsClass: FakeHls });
+  const started = player.playHls(
+    'http://admin:1@camera:8888/live/index.m3u8',
+    'hlsjs',
+  );
+
+  const headers = {};
+  FakeHls.instance.config.xhrSetup({
+    setRequestHeader(name, value) { headers[name] = value; },
+  }, 'http://camera:8888/live/index.m3u8');
+  FakeHls.instance.emit(FakeHls.Events.MEDIA_ATTACHED);
+
+  assert.equal(FakeHls.instance.url, 'http://camera:8888/live/index.m3u8');
+  assert.equal(headers.Authorization, 'Basic YWRtaW46MQ==');
+
+  FakeHls.instance.emit(FakeHls.Events.MANIFEST_PARSED);
+  await started;
+});
+
 test('passes a mutable hls.js config copy even when the app config is frozen', async () => {
   const video = new FakeVideo();
   const hlsConfig = Object.freeze({ enableWorker: true });

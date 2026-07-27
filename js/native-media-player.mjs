@@ -64,7 +64,21 @@ export class NativeMediaPlayer {
 
     this.stop();
     this.playbackError = null;
+    const source = new URL(url, globalThis.location?.href || 'http://localhost/');
     const hlsRuntimeConfig = { ...this.hlsConfig };
+    if (source.username) {
+      const credentials = decodeURIComponent(source.username) + ':' +
+        decodeURIComponent(source.password);
+      const authorization = 'Basic ' + btoa(credentials);
+      const configuredSetup = hlsRuntimeConfig.xhrSetup;
+      hlsRuntimeConfig.xhrSetup = (xhr, requestUrl) => {
+        configuredSetup?.(xhr, requestUrl);
+        xhr.setRequestHeader('Authorization', authorization);
+      };
+      source.username = '';
+      source.password = '';
+    }
+    const sourceUrl = source.href;
     const hls = new this.HlsClass(hlsRuntimeConfig);
     this.hls = hls;
 
@@ -121,7 +135,7 @@ export class NativeMediaPlayer {
           if (typeof hls.startLoad === 'function') {
             hls.startLoad();
           } else {
-            hls.loadSource(url);
+            hls.loadSource(sourceUrl);
           }
         };
 
@@ -146,7 +160,7 @@ export class NativeMediaPlayer {
       };
 
       this.pendingReject = reject;
-      hls.on(this.HlsClass.Events.MEDIA_ATTACHED, () => hls.loadSource(url));
+      hls.on(this.HlsClass.Events.MEDIA_ATTACHED, () => hls.loadSource(sourceUrl));
       hls.on(this.HlsClass.Events.MANIFEST_PARSED, async () => {
         try {
           await this.video.play();
