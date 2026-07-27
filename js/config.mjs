@@ -46,6 +46,8 @@ export const GRID_CONFIG = Object.freeze({
   // then paint frames into the grid canvas. HEVC will fail the browser path and
   // fall back to FFmpeg/canvas.
   hlsEngine: 'auto',
-  nativeRenderMode: 'canvas',
+  // Let the compositor present H264 directly. Copying every native frame into
+  // a 2D canvas costs a full-frame read/draw and caused visible FPS drops.
+  nativeRenderMode: 'video',
   hlsLibavcodecFallback: 'codec-error',
 });

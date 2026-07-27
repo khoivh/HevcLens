@@ -11,7 +11,13 @@ export class TileView {
 
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'tile-surface';
-    this.context2d = this.canvas.getContext('2d');
+
+    // Keep the libavcodec canvas context-free: transferControlToOffscreen()
+    // throws once getContext() has ever been called on the element.
+    this.nativeCanvas = document.createElement('canvas');
+    this.nativeCanvas.className = 'tile-surface';
+    this.nativeCanvas.hidden = true;
+    this.context2d = this.nativeCanvas.getContext('2d');
 
     this.video = document.createElement('video');
     this.video.className = 'tile-surface';
@@ -35,6 +41,7 @@ export class TileView {
     this.badge.appendChild(this.engineBadge);
     this.root.append(
       this.canvas,
+      this.nativeCanvas,
       this.video,
       this.badge,
       this.status,
@@ -50,18 +57,21 @@ export class TileView {
 
   showCanvas() {
     this.canvas.hidden = false;
+    this.nativeCanvas.hidden = true;
     this.video.hidden = true;
     this.video.classList.remove('tile-video-decoder');
   }
 
   showVideo() {
     this.canvas.hidden = true;
+    this.nativeCanvas.hidden = true;
     this.video.hidden = false;
     this.video.classList.remove('tile-video-decoder');
   }
 
   showCanvasWithDecodeVideo() {
-    this.canvas.hidden = false;
+    this.canvas.hidden = true;
+    this.nativeCanvas.hidden = false;
     this.video.hidden = false;
     this.video.classList.add('tile-video-decoder');
   }
