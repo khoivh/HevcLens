@@ -20,7 +20,6 @@ function createTile({ sourceType, mp4Codec, hlsJsSupported = true, nativeHlsSupp
       showCanvas: () => {},
       log: () => {},
     },
-    pool: { withDecoder: async task => task({}) },
     renderer: { drawTo: () => {} },
     nativePlayer: {
       supportsHlsJs: () => hlsJsSupported,
@@ -39,8 +38,8 @@ function createTile({ sourceType, mp4Codec, hlsJsSupported = true, nativeHlsSupp
   tile.runNative = async (type, url) => {
     calls.push({ path: 'native', engine: tile.engine, type, url });
   };
-  tile.runFfmpeg = async (type, url) => {
-    calls.push({ path: 'ffmpeg', engine: tile.engine, type, url });
+  tile.runLibavcodec = async (type, url) => {
+    calls.push({ path: 'libavcodec', engine: tile.engine, type, url });
   };
   // MP4 routing probes the codec; HLS routing warms up the playlist first.
   tile.createSource = sourceType === 'mp4'
@@ -50,9 +49,9 @@ function createTile({ sourceType, mp4Codec, hlsJsSupported = true, nativeHlsSupp
   return { tile, calls };
 }
 
-test('HLS with hls.js support takes the browser path, not FFmpeg', async () => {
+test('HLS with hls.js support takes the browser path, not libavcodec', async () => {
   // Regression: selectHlsPlaybackEngine returns 'hlsjs', not 'native'. Routing
-  // on `engine === 'native'` sent every HLS camera straight to FFmpeg, which
+  // on `engine === 'native'` sent every HLS camera straight to libavcodec, which
   // then fetched the playlist itself and failed on cross-origin cameras.
   const { tile, calls } = createTile({
     sourceType: 'hls',
@@ -80,7 +79,7 @@ test('HLS prefers hls.js over native HLS when both are available', async () => {
   assert.equal(calls[0].engine, 'hlsjs');
 });
 
-test('HLS uses FFmpeg when the browser supports neither HLS engine', async () => {
+test('HLS uses libavcodec when the browser supports neither HLS engine', async () => {
   const { tile, calls } = createTile({
     sourceType: 'hls',
     hlsJsSupported: false,
@@ -89,25 +88,25 @@ test('HLS uses FFmpeg when the browser supports neither HLS engine', async () =>
 
   await tile.start('http://camera/index.m3u8');
 
-  assert.equal(calls[0].path, 'ffmpeg');
-  assert.equal(calls[0].engine, 'ffmpeg');
+  assert.equal(calls[0].path, 'libavcodec');
+  assert.equal(calls[0].engine, 'libavcodec');
 });
 
-test('grid config can force HLS cameras through FFmpeg', async () => {
+test('grid config can force HLS cameras through libavcodec', async () => {
   const { tile, calls } = createTile({
     sourceType: 'hls',
     hlsJsSupported: true,
     nativeHlsSupported: true,
   });
-  tile.config.hlsEngine = 'ffmpeg';
+  tile.config.hlsEngine = 'libavcodec';
 
   await tile.start('http://camera/index.m3u8');
 
-  assert.equal(calls[0].path, 'ffmpeg');
-  assert.equal(calls[0].engine, 'ffmpeg');
+  assert.equal(calls[0].path, 'libavcodec');
+  assert.equal(calls[0].engine, 'libavcodec');
 });
 
-test('HLS falls back to FFmpeg when native playback fails after startup', async () => {
+test('HLS falls back to libavcodec when native playback fails after startup', async () => {
   const calls = [];
   const tile = new CameraTile({
     index: 0,
@@ -122,7 +121,6 @@ test('HLS falls back to FFmpeg when native playback fails after startup', async 
       showCanvas: () => calls.push({ type: 'surface', surface: 'canvas' }),
       log: message => calls.push({ type: 'log', message }),
     },
-    pool: { withDecoder: async task => task({}) },
     renderer: { drawTo: () => {} },
     nativePlayer: {
       supportsHlsJs: () => true,
@@ -133,26 +131,26 @@ test('HLS falls back to FFmpeg when native playback fails after startup', async 
       getError: () => new Error('bufferCodecError'),
     },
     utils: { detectSourceType: () => 'hls' },
-    config: { targetFps: 25, hlsFfmpegFallback: 'codec-error' },
+    config: { targetFps: 25, hlsLibavcodecFallback: 'codec-error' },
     fetchImpl: async () => { throw new Error('fetch không được gọi trong test'); },
     sleep: async () => {},
   });
   tile.createSource = () => ({ resolveMediaPlaylist: async url => url });
-  tile.runFfmpeg = async (type, url) => {
-    calls.push({ type: 'ffmpeg', sourceType: type, url });
+  tile.runLibavcodec = async (type, url) => {
+    calls.push({ type: 'libavcodec', sourceType: type, url });
   };
 
   await tile.start('http://camera/index.m3u8');
 
-  assert.ok(calls.some(call => call.type === 'log' && /FFmpeg/.test(call.message)));
+  assert.ok(calls.some(call => call.type === 'log' && /libavcodec/.test(call.message)));
   assert.deepEqual(calls.at(-1), {
-    type: 'ffmpeg',
+    type: 'libavcodec',
     sourceType: 'hls',
     url: 'http://camera/index.m3u8',
   });
 });
 
-test('HLS native buffer errors surface instead of switching H264 to FFmpeg', async () => {
+test('HLS native buffer errors surface instead of switching H264 to libavcodec', async () => {
   const states = [];
   const tile = new CameraTile({
     index: 0,
@@ -167,7 +165,6 @@ test('HLS native buffer errors surface instead of switching H264 to FFmpeg', asy
       showCanvas: () => {},
       log: () => {},
     },
-    pool: { withDecoder: async task => task({}) },
     renderer: { drawTo: () => {} },
     nativePlayer: {
       supportsHlsJs: () => true,
@@ -178,24 +175,24 @@ test('HLS native buffer errors surface instead of switching H264 to FFmpeg', asy
       getError: () => new Error('bufferStalledError'),
     },
     utils: { detectSourceType: () => 'hls' },
-    config: { targetFps: 25, hlsFfmpegFallback: 'codec-error' },
+    config: { targetFps: 25, hlsLibavcodecFallback: 'codec-error' },
     fetchImpl: async () => { throw new Error('fetch không được gọi trong test'); },
     sleep: async () => {},
   });
   tile.createSource = () => ({ resolveMediaPlaylist: async url => url });
-  let ffmpegCalled = false;
-  tile.runFfmpeg = async () => {
-    ffmpegCalled = true;
+  let libavcodecCalled = false;
+  tile.runLibavcodec = async () => {
+    libavcodecCalled = true;
   };
 
   await tile.start('http://camera/index.m3u8');
 
-  assert.equal(ffmpegCalled, false);
+  assert.equal(libavcodecCalled, false);
   assert.equal(states.at(-1).state, 'error');
   assert.match(states.at(-1).text, /bufferStalledError/);
 });
 
-test('HLS HEVC unsupported errors fall back to FFmpeg in the grid', async () => {
+test('HLS HEVC unsupported errors fall back to libavcodec in the grid', async () => {
   const calls = [];
   const tile = new CameraTile({
     index: 0,
@@ -210,7 +207,6 @@ test('HLS HEVC unsupported errors fall back to FFmpeg in the grid', async () => 
       showCanvas: () => {},
       log: message => calls.push({ type: 'log', message }),
     },
-    pool: { withDecoder: async task => task({}) },
     renderer: { drawTo: () => {} },
     nativePlayer: {
       supportsHlsJs: () => true,
@@ -223,25 +219,25 @@ test('HLS HEVC unsupported errors fall back to FFmpeg in the grid', async () => 
       getError: () => null,
     },
     utils: { detectSourceType: () => 'hls' },
-    config: { targetFps: 25, hlsFfmpegFallback: 'codec-error' },
+    config: { targetFps: 25, hlsLibavcodecFallback: 'codec-error' },
     fetchImpl: async () => { throw new Error('fetch không được gọi trong test'); },
     sleep: async () => {},
   });
   tile.createSource = () => ({ resolveMediaPlaylist: async url => url });
-  tile.runFfmpeg = async (type, url) => {
-    calls.push({ type: 'ffmpeg', sourceType: type, url });
+  tile.runLibavcodec = async (type, url) => {
+    calls.push({ type: 'libavcodec', sourceType: type, url });
   };
 
   await tile.start('http://camera/index.m3u8');
 
   assert.deepEqual(calls.at(-1), {
-    type: 'ffmpeg',
+    type: 'libavcodec',
     sourceType: 'hls',
     url: 'http://camera/index.m3u8',
   });
 });
 
-test('HLS aborts fall back to FFmpeg unless the tile was stopped', async () => {
+test('HLS aborts fall back to libavcodec unless the tile was stopped', async () => {
   const calls = [];
   const tile = new CameraTile({
     index: 0,
@@ -256,7 +252,6 @@ test('HLS aborts fall back to FFmpeg unless the tile was stopped', async () => {
       showCanvas: () => {},
       log: message => calls.push({ type: 'log', message }),
     },
-    pool: { withDecoder: async task => task({}) },
     renderer: { drawTo: () => {} },
     nativePlayer: {
       supportsHlsJs: () => true,
@@ -271,20 +266,20 @@ test('HLS aborts fall back to FFmpeg unless the tile was stopped', async () => {
       getError: () => null,
     },
     utils: { detectSourceType: () => 'hls' },
-    config: { targetFps: 25, hlsFfmpegFallback: 'codec-error' },
+    config: { targetFps: 25, hlsLibavcodecFallback: 'codec-error' },
     fetchImpl: async () => { throw new Error('fetch không được gọi trong test'); },
     sleep: async () => {},
   });
   tile.createSource = () => ({ resolveMediaPlaylist: async url => url });
-  tile.runFfmpeg = async (type, url) => {
-    calls.push({ type: 'ffmpeg', sourceType: type, url });
+  tile.runLibavcodec = async (type, url) => {
+    calls.push({ type: 'libavcodec', sourceType: type, url });
   };
 
   await tile.start('http://camera/index.m3u8');
 
   assert.equal(calls.some(call => call.text === 'Đã dừng'), false);
   assert.deepEqual(calls.at(-1), {
-    type: 'ffmpeg',
+    type: 'libavcodec',
     sourceType: 'hls',
     url: 'http://camera/index.m3u8',
   });
@@ -329,7 +324,6 @@ test('native H264 can render through canvas instead of a visible video layer', a
       showCanvasWithDecodeVideo: () => calls.push({ type: 'surface', surface: 'canvas-video' }),
       log: () => {},
     },
-    pool: { withDecoder: async task => task({}) },
     renderer: {
       drawVideoTo: () => {
         calls.push({ type: 'drawVideo' });
@@ -361,13 +355,13 @@ test('native H264 can render through canvas instead of a visible video layer', a
   assert.ok(!calls.some(call => call.surface === 'video'));
 });
 
-test('HEVC MP4 takes the FFmpeg path', async () => {
+test('HEVC MP4 takes the libavcodec path', async () => {
   const { tile, calls } = createTile({ sourceType: 'mp4', mp4Codec: 'hvc1.1.6.L120.90' });
 
   await tile.start('http://camera/cam.mp4');
 
-  assert.equal(calls[0].path, 'ffmpeg');
-  assert.equal(calls[0].engine, 'ffmpeg');
+  assert.equal(calls[0].path, 'libavcodec');
+  assert.equal(calls[0].engine, 'libavcodec');
 });
 
 test('an unsupported MP4 codec surfaces an error instead of playing', async () => {

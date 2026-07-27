@@ -10,9 +10,9 @@ test('routes AVC MP4 to native playback', () => {
   assert.equal(selectMp4PlaybackEngine('avc3.4d401f'), 'native');
 });
 
-test('keeps HEVC MP4 on the FFmpeg pipeline', () => {
-  assert.equal(selectMp4PlaybackEngine('hvc1.1.6.L120'), 'ffmpeg');
-  assert.equal(selectMp4PlaybackEngine('hev1.1.6.L120'), 'ffmpeg');
+test('keeps HEVC MP4 on the libavcodec pipeline', () => {
+  assert.equal(selectMp4PlaybackEngine('hvc1.1.6.L120'), 'libavcodec');
+  assert.equal(selectMp4PlaybackEngine('hev1.1.6.L120'), 'libavcodec');
 });
 
 test('rejects unsupported MP4 codecs', () => {
@@ -20,7 +20,7 @@ test('rejects unsupported MP4 codecs', () => {
   assert.equal(selectMp4PlaybackEngine(undefined), 'unsupported');
 });
 
-test('prefers hls.js, then native HLS, then FFmpeg', () => {
+test('prefers hls.js, then native HLS, then libavcodec', () => {
   assert.equal(selectHlsPlaybackEngine({
     hlsJsSupported: true,
     nativeHlsSupported: true,
@@ -36,5 +36,5 @@ test('prefers hls.js, then native HLS, then FFmpeg', () => {
   assert.equal(selectHlsPlaybackEngine({
     hlsJsSupported: false,
     nativeHlsSupported: false,
-  }), 'ffmpeg');
+  }), 'libavcodec');
 });

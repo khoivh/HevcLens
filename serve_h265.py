@@ -4,8 +4,7 @@ Simple HTTP server để test h265-camera-viewer.html độc lập.
 
 Serve:
   /h265-camera-viewer.html  → file HTML
-  /static/ffmpeg/           → ffmpeg.wasm wrapper
-  /static/ffmpeg-st/        → FFmpeg single-thread core
+  /static/libavcodec/       → incremental HEVC decoder WASM
   /static/mp4box/           → MP4Box parser
 
 Chạy từ thư mục bất kỳ:
@@ -15,8 +14,16 @@ Sau đó mở: http://localhost:8765/h265-camera-viewer.html
 """
 
 import http.server
+import base64
+import ipaddress
+import json
 import os
+import socket
+import ssl
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 
 PORT = 8765
 
@@ -38,6 +45,172 @@ class H265TestHandler(http.server.SimpleHTTPRequestHandler):
     def guess_type(self, path):
         ext = os.path.splitext(path)[1].lower()
         return MIME_EXTRA.get(ext) or super().guess_type(path)
+
+    def do_GET(self):
+        parsed_request = urllib.parse.urlsplit(self.path)
+        if parsed_request.path != "/api/media-proxy":
+            return super().do_GET()
+
+        try:
+            query = urllib.parse.parse_qs(parsed_request.query)
+            media_url = urllib.parse.urlsplit(query.get("url", [""])[0])
+            self._validate_private_media_url(media_url)
+            clean_netloc = media_url.hostname
+            if media_url.port:
+                clean_netloc += f":{media_url.port}"
+            clean_url = urllib.parse.urlunsplit((
+                media_url.scheme,
+                clean_netloc,
+                media_url.path,
+                media_url.query,
+                "",
+            ))
+            request = urllib.request.Request(clean_url)
+            if media_url.username:
+                username = urllib.parse.unquote(media_url.username)
+                password = urllib.parse.unquote(media_url.password or "")
+                token = base64.b64encode(
+                    f"{username}:{password}".encode("utf-8")
+                ).decode("ascii")
+                request.add_header("Authorization", f"Basic {token}")
+            range_header = self.headers.get("Range")
+            if range_header:
+                request.add_header("Range", range_header)
+
+            context = None
+            if media_url.scheme == "https":
+                # Private camera/VMS gateways commonly use an internal
+                # self-signed certificate. The proxy is restricted to LAN
+                # addresses, so TLS verification is delegated to this gateway.
+                context = ssl.create_default_context()
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+            with urllib.request.urlopen(
+                request,
+                timeout=15,
+                context=context,
+            ) as response:
+                self.send_response(response.status)
+                for header in (
+                    "Content-Type",
+                    "Content-Length",
+                    "Content-Range",
+                    "Accept-Ranges",
+                    "Last-Modified",
+                    "ETag",
+                ):
+                    value = response.headers.get(header)
+                    if value is not None:
+                        self.send_header(header, value)
+                self.end_headers()
+                while True:
+                    chunk = response.read(64 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (ValueError, KeyError) as error:
+            self.send_error(400, str(error))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (OSError, urllib.error.URLError) as error:
+            self.send_error(502, f"Không proxy được media: {error}")
+
+    def do_POST(self):
+        if self.path != "/api/moq-fingerprint":
+            self.send_error(404, "Not found")
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 16 * 1024:
+                raise ValueError("Kích thước request không hợp lệ")
+            payload = json.loads(self.rfile.read(length))
+            page_url = urllib.parse.urlsplit(payload.get("pageUrl", ""))
+            self._validate_private_https_url(page_url)
+
+            path = page_url.path
+            if not path.endswith("/"):
+                path += "/"
+            fingerprint_url = urllib.parse.urlunsplit((
+                "https",
+                page_url.netloc,
+                path + "fingerprint",
+                "",
+                "",
+            ))
+            request = urllib.request.Request(fingerprint_url)
+            user = payload.get("user", "")
+            password = payload.get("pass", "")
+            if user:
+                token = base64.b64encode(
+                    f"{user}:{password}".encode("utf-8")
+                ).decode("ascii")
+                request.add_header("Authorization", f"Basic {token}")
+
+            # This proxy exists specifically for MediaMTX self-signed
+            # certificates. WebTransport itself verifies the returned SHA-256
+            # fingerprint through serverCertificateHashes.
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            with urllib.request.urlopen(
+                request,
+                timeout=5,
+                context=context,
+            ) as response:
+                fingerprint = response.read(256).decode("ascii").strip()
+
+            if len(fingerprint) != 64 or any(
+                char not in "0123456789abcdefABCDEF" for char in fingerprint
+            ):
+                raise ValueError("MediaMTX trả fingerprint không hợp lệ")
+
+            body = fingerprint.encode("ascii")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (ValueError, KeyError, json.JSONDecodeError) as error:
+            self.send_error(400, str(error))
+        except (OSError, urllib.error.URLError) as error:
+            self.send_error(502, f"Không lấy được MediaMTX fingerprint: {error}")
+
+    @staticmethod
+    def _validate_private_https_url(url):
+        if url.scheme != "https" or not url.hostname:
+            raise ValueError("MoQ URL phải dùng HTTPS")
+        try:
+            addresses = {
+                item[4][0]
+                for item in socket.getaddrinfo(url.hostname, url.port or 443)
+            }
+        except socket.gaierror as error:
+            raise ValueError(f"Không phân giải được MoQ host: {error}") from error
+        if not addresses or not all(
+            ipaddress.ip_address(address).is_private
+            or ipaddress.ip_address(address).is_loopback
+            for address in addresses
+        ):
+            raise ValueError("Fingerprint proxy chỉ cho phép host LAN/private")
+
+    @staticmethod
+    def _validate_private_media_url(url):
+        if url.scheme not in ("http", "https") or not url.hostname:
+            raise ValueError("Media proxy chỉ hỗ trợ HTTP/HTTPS")
+        try:
+            addresses = {
+                item[4][0]
+                for item in socket.getaddrinfo(url.hostname, url.port)
+            }
+        except socket.gaierror as error:
+            raise ValueError(f"Không phân giải được media host: {error}") from error
+        if not addresses or not all(
+            ipaddress.ip_address(address).is_private
+            or ipaddress.ip_address(address).is_loopback
+            for address in addresses
+        ):
+            raise ValueError("Media proxy chỉ cho phép host LAN/private")
 
     def send_head(self):
         """Serve byte ranges. The MP4 pipeline requires 206 responses, and
@@ -135,6 +308,9 @@ class H265TestHandler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def log_message(self, fmt, *args):
+        if self.path.startswith("/api/media-proxy"):
+            print(f"  {self.address_string()}  media proxy request")
+            return
         print(f"  {self.address_string()}  {fmt % args}")
 
 

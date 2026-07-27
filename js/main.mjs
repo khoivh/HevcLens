@@ -1,9 +1,10 @@
 import { VIEWER_CONFIG } from './config.mjs?v=viewer-20260716-1';
-import { FfmpegDecoder } from './ffmpeg-decoder.mjs?v=viewer-20260716-1';
-import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260716-1';
+import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260724-libavcodec-3';
 import { ViewerUI } from './ui.mjs?v=viewer-20260716-1';
-import { ViewerApp } from './viewer-app.mjs?v=viewer-20260716-1';
+import { ViewerApp } from './viewer-app.mjs?v=viewer-20260724-libavcodec-6';
 import { WebRtcPlayer } from './webrtc-player.mjs?v=viewer-20260724-1';
+import { MoqPlayer } from './moq-player.mjs?v=viewer-20260724-libavcodec-3';
+import { StreamingHevcDecoder } from './streaming-hevc-decoder.mjs?v=viewer-20260724-libavcodec-3';
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -26,42 +27,39 @@ window.addEventListener('load', () => {
     'h265-viewer-utils.js không load được',
     'Không load được viewer utils',
   );
-  const webgl = requireDependency(
-    globalThis.H265YuvWebGL,
-    ui,
-    'h265-yuv-webgl.js không load được',
-    'Không load được WebGL renderer',
-  );
-  const ffmpegWasm = requireDependency(
-    globalThis.FFmpegWASM,
-    ui,
-    'ffmpeg.js không load được — kiểm tra /static/ffmpeg/ffmpeg.js',
-    'Không load được ffmpeg.js',
-  );
-  if (!ffmpegWasm) ui.setWasmMissing();
-  if (!utils || !webgl || !ffmpegWasm) return;
-
-  let renderer;
-  try {
-    renderer = new webgl.YuvWebGLRenderer(ui.canvas);
-  } catch (error) {
-    ui.log('Lỗi WebGL: ' + error.message, 'error');
-    ui.setStatus('Không khởi tạo được WebGL', 'error');
-    return;
-  }
-
-  const decoder = new FfmpegDecoder({
-    FFmpegClass: ffmpegWasm.FFmpeg,
-    utils,
-    frameSize: webgl.yuv420FrameSize,
-    config: VIEWER_CONFIG,
-    log: (message, level) => ui.log(message, level),
-    origin: window.location.origin,
+  if (!utils) return;
+  let moqPlayer = null;
+  const streamingHevcDecoder = new StreamingHevcDecoder({
+    WorkerClass: globalThis.Worker,
+    canvas: ui.streamCanvas,
+    workerUrl: '/static/hevc-stream/hevc-stream-worker.js?v=libavcodec-5.1.4-8t-simd-1',
+    wasmBinaryUrl:
+      window.location.origin +
+      '/static/libavcodec/libavcodec.wasm?v=5.1.4-8t-simd-1',
+    onFrame: () => {},
+    onError: error => {
+      ui.showCanvasOutput();
+      moqPlayer?.handleStreamingError(error);
+    },
   });
+  const decoder = streamingHevcDecoder;
+  moqPlayer = new MoqPlayer({
+    canvas: ui.moqCanvas,
+    decoder: null,
+    renderer: null,
+    fetchImpl: window.fetch.bind(window),
+    WebTransportClass: globalThis.WebTransport,
+    VideoDecoderClass: globalThis.VideoDecoder,
+    streamingHevcDecoder,
+    sleep,
+    targetFps: VIEWER_CONFIG.targetFps,
+    log: (message, level) => ui.log(message, level),
+  });
+
   const app = new ViewerApp({
     ui,
     decoder,
-    renderer,
+    renderer: null,
     nativePlayer: new NativeMediaPlayer({
       video: ui.nativeVideo,
       HlsClass: globalThis.Hls,
@@ -74,6 +72,7 @@ window.addEventListener('load', () => {
       RTCSessionDescriptionClass: globalThis.RTCSessionDescription,
       connectTimeoutMs: VIEWER_CONFIG.webRtcConnectTimeoutMs,
     }),
+    moqPlayer,
     utils,
     config: VIEWER_CONFIG,
     fetchImpl: window.fetch.bind(window),
@@ -86,7 +85,7 @@ window.addEventListener('load', () => {
   ui.bindSeek(value => app.seek(value));
 
   app.initialize().catch(error => {
-    ui.log('Lỗi init ffmpeg.wasm: ' + error.message, 'error');
+    ui.log('Lỗi init libavcodec WASM: ' + error.message, 'error');
     ui.setStatus('Lỗi load wasm', 'error');
     ui.setWasmError();
   });

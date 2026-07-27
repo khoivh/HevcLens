@@ -72,6 +72,7 @@
       this.program = createProgram(gl);
       this.textures = [gl.createTexture(), gl.createTexture(), gl.createTexture()];
       this.textureSizes = [null, null, null];
+      this.streamingPlanes = [null, null, null];
 
       gl.useProgram(this.program);
       const buffer = gl.createBuffer();
@@ -120,6 +121,35 @@
       this.uploadPlane(0, width, height, yPlane);
       this.uploadPlane(1, width >> 1, height >> 1, uPlane);
       this.uploadPlane(2, width >> 1, height >> 1, vPlane);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    renderPlanes(y, u, v, width, height, bitDepth = 8) {
+      const planes = [y, u, v];
+      const sizes = [width * height, (width * height) >> 2, (width * height) >> 2];
+      const shift = Math.max(0, bitDepth - 8);
+      const upload = planes.map((plane, index) => {
+        if (plane instanceof Uint8Array && shift === 0) return plane;
+        if (!this.streamingPlanes[index] ||
+            this.streamingPlanes[index].length !== sizes[index]) {
+          this.streamingPlanes[index] = new Uint8Array(sizes[index]);
+        }
+        const output = this.streamingPlanes[index];
+        for (let position = 0; position < output.length; position++) {
+          output[position] = plane[position] >> shift;
+        }
+        return output;
+      });
+
+      if (this.canvas.width !== width || this.canvas.height !== height) {
+        this.canvas.width = width;
+        this.canvas.height = height;
+      }
+      const gl = this.gl;
+      gl.viewport(0, 0, width, height);
+      this.uploadPlane(0, width, height, upload[0]);
+      this.uploadPlane(1, width >> 1, height >> 1, upload[1]);
+      this.uploadPlane(2, width >> 1, height >> 1, upload[2]);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 

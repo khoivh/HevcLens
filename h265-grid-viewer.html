@@ -81,9 +81,7 @@
   canvas.tile-surface {
     background: #000; z-index: 1;
   }
-  video.tile-surface {
-    transform: translateZ(0); backface-visibility: hidden;
-  }
+  video.tile-surface { background: #000; }
   .tile-video-decoder {
     pointer-events: none; z-index: 0;
   }
@@ -97,7 +95,7 @@
   }
   .tile-engine { font-weight: 700; }
   .tile-engine[data-engine=native] { color: var(--ok); }
-  .tile-engine[data-engine=ffmpeg] { color: var(--warn); }
+  .tile-engine[data-engine=libavcodec] { color: var(--warn); }
 
   .tile-status {
     position: absolute; inset: 0; z-index: 1;
@@ -129,7 +127,7 @@
 <body>
   <header>
     <h1>HevcLens — Grid camera</h1>
-    <span class="hint">H264 native decode → canvas · H265 fallback FFmpeg · nhấp đúp một ô để phóng to</span>
+    <span class="hint">H264 native video · H265 libavcodec streaming · nhấp đúp một ô để phóng to</span>
   </header>
 
   <div class="controls">
@@ -139,9 +137,7 @@
       <button id="startBtn" disabled>Bắt đầu</button>
       <button id="stopBtn" class="ghost" disabled>Dừng tất cả</button>
       <button id="demoBtn" class="ghost">Nạp demo (nguồn bench)</button>
-      <label for="poolSize">Worker</label>
-      <input id="poolSize" type="number" min="1" max="12" value="6">
-      <span class="hint" id="poolHint">Đặt trước khi khởi tạo</span>
+      <span class="hint" id="decoderHint">H265: libavcodec streaming WASM</span>
       <span class="stat" id="aggregate"></span>
     </div>
   </div>
@@ -150,7 +146,6 @@
   <div id="log"></div>
 
   <script src="/static/hls/hls.min.js?v=grid-20260715-19"></script>
-  <script src="/static/ffmpeg/ffmpeg.js?v=grid-20260715-19"></script>
   <script src="/h265-viewer-utils.js?v=grid-20260715-19"></script>
   <script src="/h265-yuv-webgl.js?v=grid-20260715-19"></script>
   <script type="module" src="/js/grid/main-grid.mjs?v=grid-20260715-19"></script>

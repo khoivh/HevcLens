@@ -201,7 +201,7 @@ test('resolves a MediaMTX stream page before native HLS playback', async () => {
   ]);
 });
 
-test('falls back once to the FFmpeg HLS source after native startup failure', async () => {
+test('falls back once to libavcodec HLS after native startup failure', async () => {
   let produceCount = 0;
   const source = {
     resolveMediaPlaylist: async url => url,
@@ -222,7 +222,7 @@ test('falls back once to the FFmpeg HLS source after native startup failure', as
 
   assert.equal(produceCount, 1);
   assert.ok(ui.outputs.includes('canvas'));
-  assert.ok(ui.logs.some(item => /fallback FFmpeg/.test(item.message)));
+  assert.ok(ui.logs.some(item => /fallback libavcodec/.test(item.message)));
 });
 
 test('togglePlayPause is a no-op when nothing is running', async () => {
@@ -272,7 +272,7 @@ test('native HLS resume jumps to the live edge', async () => {
   assert.deepEqual(calls, ['pause', ['resume', true]]);
 });
 
-test('falls back to FFmpeg when native HLS produces no first frame', async () => {
+test('falls back to libavcodec when native HLS produces no first frame', async () => {
   let produceCount = 0;
   let nowMs = 0;
   const source = {

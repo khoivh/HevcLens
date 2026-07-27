@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   hasPlayableMediaPlaylist,
   HlsSource,
+  codecFromPlaylist,
   isLikelyHlsPageUrl,
   normalizeHlsPlaylistUrl,
   parseMasterPlaylist,
@@ -10,6 +11,17 @@ import {
   segmentExtension,
   segmentKey,
 } from '../js/hls-source.mjs';
+
+test('reads AVC and HEVC codecs from HLS master playlists', () => {
+  assert.equal(
+    codecFromPlaylist('#EXT-X-STREAM-INF:CODECS="avc1.640028",BANDWIDTH=1'),
+    'avc1.640028',
+  );
+  assert.equal(
+    codecFromPlaylist('#EXT-X-STREAM-INF:CODECS="hvc1.1.6.L150.0",BANDWIDTH=1'),
+    'hvc1.1.6.L150.0',
+  );
+});
 
 test('resolves the first media playlist from an HLS master playlist', () => {
   const playlist = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvideo/main.m3u8\n';
@@ -219,4 +231,53 @@ test('decodes HLS segments directly when the playlist has no fMP4 init map', asy
 
   assert.deepEqual(calls, [{ bytes: [1, 2, 3], index: 7, extension: 'ts' }]);
   assert.equal(queue.length, 1);
+});
+
+test('demuxes fMP4 HLS samples with MP4Box and feeds libavcodec incrementally', async () => {
+  const fed = [];
+  let appendCount = 0;
+  const fakeMp4Box = {
+    setExtractionOptions() {},
+    start() {},
+    releaseUsedSamples() {},
+    appendBuffer() {
+      appendCount++;
+      if (appendCount === 1) {
+        this.onReady({
+          tracks: [{ id: 7, video: { width: 2, height: 2 }, codec: 'hvc1.1.6.L93' }],
+        });
+      } else {
+        this.onSamples(7, null, [
+          { number: 1, data: new Uint8Array([0, 0, 0, 1, 0x26]) },
+        ]);
+      }
+    },
+  };
+  const source = new HlsSource({
+    fetchImpl: async () => ({ ok: true }),
+    decoder: {
+      feedMp4SampleAsync: async value => {
+        fed.push(Array.from(value.data));
+        return true;
+      },
+    },
+    ui: { log: () => {} },
+    config: {
+      targetFps: 25,
+      mp4boxModuleUrl: '/mp4box.mjs',
+    },
+    sleep: async () => {},
+    isStopped: () => false,
+    loadMp4Box: async () => ({ createFile: () => fakeMp4Box }),
+  });
+  const stats = { renderedFrames: 0 };
+
+  await source.decodeFmp4Segment(
+    new Uint8Array([1, 2]),
+    new Uint8Array([3, 4]),
+    stats,
+  );
+
+  assert.deepEqual(fed, [[0, 0, 0, 1, 0x26]]);
+  assert.equal(stats.renderedFrames, 1);
 });

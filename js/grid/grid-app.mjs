@@ -1,9 +1,7 @@
 // Orchestrates the camera grid: builds one tile per URL, owns the shared decoder
-// pool and shared renderer, and reports aggregate load.
+// decoder factory and shared native renderer, and reports aggregate load.
 
 import { CameraTile } from './camera-tile.mjs?v=grid-20260715-19';
-import { DecoderPool } from './decoder-pool.mjs?v=grid-20260715-19';
-import { RenderScheduler } from './render-scheduler.mjs?v=grid-20260715-19';
 import { SharedYuvRenderer } from './shared-renderer.mjs?v=grid-20260715-19';
 import { TileView } from './tile-view.mjs?v=grid-20260715-19';
 import { NativeMediaPlayer } from '../native-media-player.mjs?v=grid-20260715-19';
@@ -13,7 +11,6 @@ export class GridApp {
     document,
     container,
     maxCameras,
-    poolSize,
     createDecoder,
     YuvWebGLRenderer,
     utils,
@@ -37,32 +34,19 @@ export class GridApp {
     this.log = log;
     this.createNativePlayer = createNativePlayer;
 
-    this.pool = new DecoderPool({ createDecoder, size: poolSize });
+    this.createDecoder = createDecoder;
     this.renderer = new SharedYuvRenderer({
       YuvWebGLRenderer,
       document,
       devicePixelRatio: globalThis.devicePixelRatio || 1,
       maxDevicePixelRatio: config.maxCanvasPixelRatio || globalThis.devicePixelRatio || 1,
     });
-    this.scheduler = new RenderScheduler({
-      requestFrame: globalThis.requestAnimationFrame
-        ? cb => globalThis.requestAnimationFrame(cb)
-        // Headless/tests have no rAF; fall back to a ~60Hz timer.
-        : cb => setTimeout(() => cb(performance.now()), 16),
-      now: () => performance.now(),
-    });
     this.tiles = [];
     this.runId = 0;
   }
 
   async initialize() {
-    this.log('Đang warm-up 1 FFmpeg worker giống single viewer…');
-    if (typeof this.pool.warmup === 'function') {
-      await this.pool.warmup();
-    } else {
-      await this.pool.load();
-    }
-    this.log('Grid sẵn sàng. Worker còn lại sẽ load khi cần.', 'ok');
+    this.log('Grid sẵn sàng. Mỗi camera H265 sẽ mở decoder libavcodec khi cần.', 'ok');
   }
 
   // Rebuilds the grid so it holds exactly one tile per URL. The layout follows
@@ -71,6 +55,7 @@ export class GridApp {
   // config by value at construction, so a re-tuned targetFps needs fresh tiles.
   setLayout(cameraCount) {
     const count = Math.max(0, Math.min(this.maxCameras, cameraCount));
+    for (const tile of this.tiles) tile.destroy?.();
     this.container.replaceChildren();
     this.container.style.setProperty('--columns', gridColumns(count));
 
@@ -81,9 +66,8 @@ export class GridApp {
       return new CameraTile({
         index,
         view,
-        pool: this.pool,
+        createDecoder: this.createDecoder,
         renderer: this.renderer,
-        scheduler: this.scheduler,
         nativePlayer: this.createNativePlayer(view.video),
         utils: this.utils,
         config: this.config,
@@ -94,7 +78,7 @@ export class GridApp {
   }
 
   // Starts one tile per camera. Each camera is { gridUrl, zoomUrl, hasSubstream }.
-  // Tiles run concurrently; the pool applies whatever backpressure the CPU needs.
+  // Tiles run concurrently; each HEVC tile applies backpressure to its decoder.
   async startAll(cameras) {
     const list = cameras.slice(0, this.maxCameras);
     // setLayout() discards the existing tile DOM, so anything still playing must
@@ -170,16 +154,12 @@ export class GridApp {
 
   getAggregate() {
     const active = this.tiles.filter(tile => tile.running);
-    const ffmpegTiles = active.filter(tile => tile.engine === 'ffmpeg');
+    const libavcodecTiles = active.filter(tile => tile.engine === 'libavcodec');
     return {
       activeCameras: active.length,
       totalFps: active.reduce((sum, tile) => sum + tile.stats.fps, 0),
-      // Anything not on the FFmpeg path is browser-decoded ('native' or 'hlsjs').
-      nativeCount: active.length - ffmpegTiles.length,
-      ffmpegCount: ffmpegTiles.length,
-      poolBusy: this.pool.busyCount,
-      poolQueued: this.pool.queueLength,
-      poolSize: this.pool.size,
+      nativeCount: active.length - libavcodecTiles.length,
+      libavcodecCount: libavcodecTiles.length,
     };
   }
 }
