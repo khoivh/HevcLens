@@ -182,12 +182,40 @@ export class NativeMediaPlayer {
     this.video.currentTime = seconds;
   }
 
+  pause() {
+    this.video.pause();
+  }
+
+  // Resume playback. For live streams pass toLiveEdge=true so the video jumps
+  // to the newest buffered frame instead of resuming from the stale paused
+  // position; VOD/playback resumes from the current position (next frame).
+  resume(toLiveEdge = false) {
+    if (toLiveEdge) this.seekToLiveEdge();
+    return this.video.play();
+  }
+
+  seekToLiveEdge() {
+    const seekable = this.video.seekable;
+    if (seekable && seekable.length > 0) {
+      this.video.currentTime = seekable.end(seekable.length - 1);
+      return;
+    }
+    const buffered = this.video.buffered;
+    if (buffered && buffered.length > 0) {
+      this.video.currentTime = buffered.end(buffered.length - 1);
+    }
+  }
+
   isEnded() {
     return this.video.ended;
   }
 
   getError() {
     return this.playbackError;
+  }
+
+  getDecodedFrameCount() {
+    return this.video.getVideoPlaybackQuality?.().totalVideoFrames ?? null;
   }
 
   stop() {

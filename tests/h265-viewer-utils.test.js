@@ -9,6 +9,8 @@ const {
   chooseNextRangeOffset,
   detectSourceType,
   getErrorMessage,
+  hasExplicitMediaExtension,
+  sourceTypeFromContentType,
   isFfmpegMemoryError,
   parseContentRangeTotal,
   parseSeekSeconds,
@@ -16,8 +18,74 @@ const {
   samplesToAnnexB,
   shouldLogFfmpegMessage,
   shouldRotateFfmpeg,
+  splitSamplesAtKeyframes,
   yuv420pToRgba,
 } = require('../h265-viewer-utils.js');
+
+function sample(number, isSync) {
+  return { number, is_sync: isSync };
+}
+
+// splitSamplesAtKeyframes(carry, incoming, isFinal) accumulates samples across
+// mp4box batches and only emits GOP-complete groups (each starting at a
+// keyframe). Anything after the last keyframe stays in `carry` for the next
+// batch, so a GOP split across two onSamples() calls is never decoded half.
+
+test('emits one group per complete GOP and carries the open tail forward', () => {
+  // Two full GOPs then the start of a third — the third stays in carry.
+  const incoming = [
+    sample(0, true), sample(1, false),
+    sample(2, true), sample(3, false),
+    sample(4, true), sample(5, false), // third GOP, not yet complete
+  ];
+  const { groups, carry } = splitSamplesAtKeyframes([], incoming, false);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups[0].map(s => s.number), [0, 1]);
+  assert.deepEqual(groups[1].map(s => s.number), [2, 3]);
+  // The open GOP (4,5) is held back — it might continue in the next batch.
+  assert.deepEqual(carry.map(s => s.number), [4, 5]);
+});
+
+test('joins a GOP split across two batches instead of cutting it (the bug)', () => {
+  // Batch 1 ends mid-GOP; fixed slicing would start batch 2 on a P-frame and
+  // fail with "Could not find ref". Carry must stitch them into one GOP.
+  const first = splitSamplesAtKeyframes(
+    [],
+    [sample(0, true), sample(1, false), sample(2, false)], // GOP continues...
+    false,
+  );
+  assert.equal(first.groups.length, 0);
+  assert.deepEqual(first.carry.map(s => s.number), [0, 1, 2]);
+
+  const second = splitSamplesAtKeyframes(
+    first.carry,
+    [sample(3, false), sample(4, true), sample(5, false)], // ...ends, new GOP
+    false,
+  );
+  assert.equal(second.groups.length, 1);
+  assert.deepEqual(second.groups[0].map(s => s.number), [0, 1, 2, 3]);
+  assert.deepEqual(second.carry.map(s => s.number), [4, 5]);
+});
+
+test('flushes the final open GOP when isFinal is true', () => {
+  const { groups, carry } = splitSamplesAtKeyframes(
+    [sample(4, true)],
+    [sample(5, false)],
+    true,
+  );
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].map(s => s.number), [4, 5]);
+  assert.deepEqual(carry, []);
+});
+
+test('every emitted group begins with a keyframe', () => {
+  const { groups } = splitSamplesAtKeyframes(
+    [],
+    [sample(0, true), sample(1, false), sample(2, true), sample(3, false), sample(4, true)],
+    false,
+  );
+  for (const group of groups) assert.equal(group[0].is_sync, true);
+});
 
 test('getErrorMessage preserves Error and non-Error rejection details', () => {
   assert.equal(getErrorMessage(new Error('worker crashed')), 'worker crashed');
@@ -43,6 +111,26 @@ test('detects fatal WASM memory errors without treating normal abort logs as fat
 test('detects HLS and direct MP4 sources', () => {
   assert.equal(detectSourceType('http://camera/live/index.m3u8?token=x'), 'hls');
   assert.equal(detectSourceType('http://camera/archive/video.mp4?token=x'), 'mp4');
+});
+
+test('hasExplicitMediaExtension only trusts a real .mp4/.m3u8 path', () => {
+  assert.equal(hasExplicitMediaExtension('http://c/video.mp4'), true);
+  assert.equal(hasExplicitMediaExtension('http://c/live/index.m3u8?x=1'), true);
+  // No media extension — the type must be probed, not guessed from the URL.
+  assert.equal(hasExplicitMediaExtension('http://c/events/abc/replay?type=h264'), false);
+  assert.equal(hasExplicitMediaExtension('http://c/events/abc/replay'), false);
+});
+
+test('sourceTypeFromContentType maps a Content-Type to a source type', () => {
+  assert.equal(sourceTypeFromContentType('video/mp4'), 'mp4');
+  assert.equal(sourceTypeFromContentType('video/mp4; charset=utf-8'), 'mp4');
+  assert.equal(sourceTypeFromContentType('application/vnd.apple.mpegurl'), 'hls');
+  assert.equal(sourceTypeFromContentType('application/x-mpegURL'), 'hls');
+  assert.equal(sourceTypeFromContentType('audio/mpegurl'), 'hls');
+  // Unknown or missing Content-Type yields null so the caller can fall back.
+  assert.equal(sourceTypeFromContentType('application/octet-stream'), null);
+  assert.equal(sourceTypeFromContentType(''), null);
+  assert.equal(sourceTypeFromContentType(null), null);
 });
 
 test('parses total file size from Content-Range', () => {

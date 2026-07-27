@@ -88,9 +88,10 @@
 <main>
   <div class="config-bar">
     <input id="urlInput" type="text"
-      placeholder="http://host:8888/path/index.m3u8"
-      value="http://192.168.105.18:8888/fb76c2b9-1cb4-b3dc-f4ce-60d56d634d44_0/index.m3u8" />
+      placeholder="http://user:pass@host:8889/path/ hoặc URL .m3u8/.mp4"
+      value="" />
     <button class="btn" id="loadBtn" disabled>Tải luồng</button>
+    <button class="btn" id="playPauseBtn" disabled>Tạm dừng</button>
     <button class="btn stop" id="stopBtn" disabled>Dừng</button>
   </div>
 
@@ -103,7 +104,7 @@
   <div class="player-shell">
     <div class="player-output">
       <canvas id="canvas"></canvas>
-      <video id="nativeVideo" controls playsinline></video>
+      <video id="nativeVideo" playsinline></video>
       <div class="init-overlay" id="overlay">
         <div class="spinner"></div>
         <span id="overlayText">Đang load ffmpeg.wasm…</span>
@@ -122,11 +123,11 @@
 </main>
 
 <!-- ffmpeg.wasm — host local để tránh CORS/COEP với wasm binary -->
-<script src="/h265-viewer-utils.js?v=20260621-1"></script>
-<script src="/h265-yuv-webgl.js?v=20260621-1"></script>
+<script src="/h265-viewer-utils.js?v=20260621-4"></script>
+<script src="/h265-yuv-webgl.js?v=20260621-4"></script>
 <script src="/static/ffmpeg/ffmpeg.js"></script>
 <script src="/static/hls/hls.min.js"></script>
-<script type="module" src="/js/main.mjs?v=viewer-20260715-16"></script>
+<script type="module" src="/js/main.mjs?v=viewer-20260724-1"></script>
 
 </body>
 </html>

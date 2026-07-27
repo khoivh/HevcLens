@@ -1,7 +1,7 @@
-import { GRID_CONFIG } from '../config.mjs?v=grid-20260715-18';
-import { FfmpegDecoder } from '../ffmpeg-decoder.mjs?v=grid-20260715-18';
-import { GridApp } from './grid-app.mjs?v=grid-20260715-18';
-import { parseCameraLines } from './camera-source.mjs?v=grid-20260715-18';
+import { GRID_CONFIG } from '../config.mjs?v=grid-20260715-19';
+import { FfmpegDecoder } from '../ffmpeg-decoder.mjs?v=grid-20260715-19';
+import { GridApp } from './grid-app.mjs?v=grid-20260715-19';
+import { parseCameraLines } from './camera-source.mjs?v=grid-20260715-19';
 
 // The grid sizes itself to the URLs you paste; this is only the ceiling.
 const MAX_CAMERAS = 16;

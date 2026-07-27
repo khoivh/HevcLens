@@ -18,6 +18,24 @@
     return pathname.endsWith('.mp4') ? 'mp4' : 'hls';
   }
 
+  // True only when the URL path clearly names a media container, so the type can
+  // be trusted from the URL alone. Otherwise (e.g. .../replay?type=h264) the
+  // caller should probe the Content-Type instead of assuming HLS.
+  function hasExplicitMediaExtension(url) {
+    const pathname = new URL(url, 'http://localhost').pathname.toLowerCase();
+    return pathname.endsWith('.mp4') || pathname.endsWith('.m3u8');
+  }
+
+  // Maps a response Content-Type to a source type, or null when it says nothing
+  // useful (so the caller keeps its existing fallback).
+  function sourceTypeFromContentType(contentType) {
+    const value = String(contentType || '').toLowerCase();
+    if (!value) return null;
+    if (value.includes('mpegurl')) return 'hls';
+    if (value.includes('mp4')) return 'mp4';
+    return null;
+  }
+
   function getErrorMessage(error, fallback) {
     if (error && typeof error.message === 'string' && error.message) {
       return error.message;
@@ -81,6 +99,37 @@
       if (samples[index].is_sync) syncIndexes.push(index);
     }
     return syncIndexes.length === 2 ? syncIndexes[1] - syncIndexes[0] : fallback;
+  }
+
+  // Regroups a flat sample stream into GOP-complete decode units that each start
+  // at a keyframe (is_sync). mp4box extracts fixed-size batches that can split a
+  // GOP mid-way; decoding such a batch starts on a P/B frame and fails with
+  // "Could not find ref". By accumulating a carry buffer and only cutting at
+  // keyframes, every emitted group is self-contained.
+  //
+  // Returns { groups, carry }: `groups` are ready to decode; `carry` holds the
+  // still-open final GOP to prepend to the next batch. When `isFinal` is true,
+  // the carry is flushed as the last group.
+  function splitSamplesAtKeyframes(carry, incoming, isFinal) {
+    const all = carry.length ? carry.concat(incoming) : incoming.slice();
+    const groups = [];
+    let start = 0;
+
+    // Walk from the second sample: each keyframe (after the first) closes the
+    // previous GOP.
+    for (let index = 1; index < all.length; index++) {
+      if (all[index].is_sync) {
+        groups.push(all.slice(start, index));
+        start = index;
+      }
+    }
+
+    const remaining = all.slice(start);
+    if (isFinal) {
+      if (remaining.length) groups.push(remaining);
+      return { groups, carry: [] };
+    }
+    return { groups, carry: remaining };
   }
 
   function chooseNextRangeOffset(currentOffset, rangeEnd, nextOffset) {
@@ -166,7 +215,9 @@
   }
 
   function shouldLogFfmpegMessage(message) {
-    return /error|invalid|failed|warning|corrupt|not found|cannot|memory/i.test(message);
+    // Added HEVC decode-error terms (ref/conceal/decode) to surface reference
+    // loss that produces block corruption without a non-zero exit code.
+    return /error|invalid|failed|warning|corrupt|not found|cannot|memory|conceal|ref|decode|missing|SEI/i.test(message);
   }
 
   function clampByte(value) {
@@ -213,6 +264,8 @@
     chooseNextRangeOffset,
     detectSourceType,
     getErrorMessage,
+    hasExplicitMediaExtension,
+    sourceTypeFromContentType,
     isFfmpegMemoryError,
     parseContentRangeTotal,
     parseSeekSeconds,
@@ -220,6 +273,7 @@
     samplesToAnnexB,
     shouldLogFfmpegMessage,
     shouldRotateFfmpeg,
+    splitSamplesAtKeyframes,
     yuv420pToRgba,
   };
 }));

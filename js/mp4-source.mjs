@@ -20,14 +20,22 @@ export class Mp4Source {
   }
 
   async fetchSize(mp4Url) {
-    const response = await this.fetch(mp4Url, { method: 'HEAD', cache: 'no-store' });
-    if (!response.ok) {
-      throw new Error('HTTP ' + response.status + ' khi đọc metadata MP4');
+    // Probe the total size with a 1-byte ranged GET instead of HEAD: some servers
+    // reject HEAD (405) but answer GET Range with 206 + Content-Range, which
+    // carries the full size (bytes 0-0/TOTAL).
+    const response = await this.fetch(mp4Url, {
+      cache: 'no-store',
+      headers: { Range: 'bytes=0-0' },
+    });
+    if (response.status !== 206) {
+      throw new Error('Server phải trả HTTP 206 cho Range request, nhận ' + response.status);
     }
 
-    const totalSize = parseInt(response.headers.get('Content-Length'), 10);
+    const totalSize = this.utils.parseContentRangeTotal(
+      response.headers.get('Content-Range'),
+    );
     if (!Number.isFinite(totalSize) || totalSize <= 0) {
-      throw new Error('Nginx không trả Content-Length hợp lệ cho MP4');
+      throw new Error('Server không trả Content-Range hợp lệ cho MP4');
     }
     return totalSize;
   }
@@ -87,18 +95,26 @@ export class Mp4Source {
   }
 
   async produce(mp4Url, decodedQueue, stats, startSeconds) {
+    // TIMING: measure where MP4 (seek) open latency actually goes. Remove once
+    // the bottleneck is identified.
+    const t0 = Date.now();
+    const timeLog = (label) => this.ui.log('⏱ ' + label + ': +' + (Date.now() - t0) + 'ms');
+
     const { createFile } = await this.loadMp4Box(this.config.mp4boxModuleUrl);
+    timeLog('mp4box module loaded');
     const mp4box = createFile();
     const pendingSampleGroups = [];
     let mp4Error = null;
     let segmentIndex = 0;
     let sourceFps = this.config.targetFps;
+    let firstDecodeLogged = false;
 
     mp4box.onError = error => {
       mp4Error = new Error('MP4Box: ' + error);
     };
 
     mp4box.onReady = info => {
+      timeLog('onReady (moov parsed)');
       const videoTrack = info.tracks.find(track =>
         track.video && /^(hvc1|hev1)/i.test(track.codec)
       );
@@ -143,8 +159,39 @@ export class Mp4Source {
       mp4box.start();
     };
 
+    // mp4box extracts fixed-size batches that can split a GOP mid-way. Decoding
+    // a batch that starts on a P/B frame fails with "Could not find ref" and
+    // produces block corruption. We re-cut every batch at true keyframes and
+    // carry the still-open GOP tail across batches so each decode unit is a
+    // self-contained GOP.
+    let keyframeCarry = [];
+    let extractionTrackId = null;
+
     mp4box.onSamples = (id, user, samples) => {
-      pendingSampleGroups.push({ id, samples });
+      extractionTrackId = id;
+      const { groups, carry } = this.utils.splitSamplesAtKeyframes(
+        keyframeCarry,
+        samples,
+        false,
+      );
+      keyframeCarry = carry;
+      for (const group of groups) pendingSampleGroups.push({ id, samples: group });
+    };
+
+    const decodeGroup = async (samples) => {
+      const startedAt = Date.now();
+      const decoded = await this.decoder.decodeHevcSamples(
+        samples,
+        segmentIndex++,
+        sourceFps,
+        true,
+      );
+      decoded.decodeMs = Date.now() - startedAt;
+      if (!firstDecodeLogged) {
+        firstDecodeLogged = true;
+        timeLog('first GOP decoded (decode itself ' + decoded.decodeMs + 'ms)');
+      }
+      decodedQueue.push(decoded);
     };
 
     const drainSegments = async () => {
@@ -158,15 +205,7 @@ export class Mp4Source {
         if (this.isStopped()) return;
 
         const sampleGroup = pendingSampleGroups.shift();
-        const startedAt = Date.now();
-        const decoded = await this.decoder.decodeHevcSamples(
-          sampleGroup.samples,
-          segmentIndex++,
-          sourceFps,
-          true,
-        );
-        decoded.decodeMs = Date.now() - startedAt;
-        decodedQueue.push(decoded);
+        await decodeGroup(sampleGroup.samples);
 
         const lastSample = sampleGroup.samples[sampleGroup.samples.length - 1];
         mp4box.releaseUsedSamples(sampleGroup.id, lastSample.number + 1);
@@ -175,16 +214,27 @@ export class Mp4Source {
 
     let offset = 0;
     const totalSize = await this.fetchSize(mp4Url);
-    this.ui.log('MP4 size: ' + (totalSize / 1024 / 1024).toFixed(1) + ' MB | Range 8 MB');
+    timeLog('fetchSize (HEAD) done');
+    this.ui.log('MP4 size: ' + (totalSize / 1024 / 1024).toFixed(1) + ' MB | Range ' +
+      (this.config.mp4RangeBytes / 1024 / 1024).toFixed(1) + ' MB');
 
+    let rangeCount = 0;
+    let bytesFetched = 0;
     while (!this.isStopped() && offset < totalSize) {
       const rangeEnd = Math.min(
         offset + this.config.mp4RangeBytes - 1,
         totalSize - 1,
       );
       const rangeBuffer = await this.fetchRange(mp4Url, offset, rangeEnd);
+      rangeCount++;
+      bytesFetched += rangeEnd - offset + 1;
       const nextOffset = mp4box.appendBuffer(rangeBuffer);
       if (mp4Error) throw mp4Error;
+      // Report how much we had to download before the first GOP was decodable.
+      if (!firstDecodeLogged && pendingSampleGroups.length > 0) {
+        this.ui.log('⏱ reached first GOP after ' + rangeCount + ' ranges, ' +
+          (bytesFetched / 1024 / 1024).toFixed(2) + ' MB downloaded');
+      }
       await drainSegments();
       offset = this.utils.chooseNextRangeOffset(offset, rangeEnd, nextOffset);
     }
@@ -193,6 +243,20 @@ export class Mp4Source {
       mp4box.flush();
       if (mp4Error) throw mp4Error;
       await drainSegments();
+
+      // Decode the final still-open GOP held in the keyframe carry buffer.
+      if (keyframeCarry.length) {
+        const { groups } = this.utils.splitSamplesAtKeyframes(keyframeCarry, [], true);
+        keyframeCarry = [];
+        for (const group of groups) {
+          if (this.isStopped()) break;
+          await decodeGroup(group);
+          const lastSample = group[group.length - 1];
+          if (extractionTrackId !== null) {
+            mp4box.releaseUsedSamples(extractionTrackId, lastSample.number + 1);
+          }
+        }
+      }
     }
     stats.completed = true;
   }
