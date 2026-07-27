@@ -10,10 +10,9 @@ test('HTML loads compatibility libraries and one application module', () => {
   const html = read('h265-camera-viewer.html');
 
   assert.match(html, /<script src="\/h265-viewer-utils\.js\?v=20260621-4"><\/script>/);
-  assert.match(html, /<script src="\/h265-yuv-webgl\.js\?v=20260621-4"><\/script>/);
-  assert.match(html, /<script src="\/static\/ffmpeg\/ffmpeg\.js"><\/script>/);
   assert.match(html, /<script src="\/static\/hls\/hls\.min\.js"><\/script>/);
-  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260724-1"><\/script>/);
+  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260724-libavcodec-6"><\/script>/);
+  assert.equal(html.includes('/static/ffmpeg/ffmpeg.js'), false);
   assert.match(html, /<video id="nativeVideo"/);
   assert.match(html, /H264\/HEVC Camera Viewer/);
   assert.equal(html.includes('async function runLiveLoop'), false);
@@ -22,6 +21,22 @@ test('HTML loads compatibility libraries and one application module', () => {
 test('vendors hls.js and its license locally', () => {
   assert.equal(fs.statSync(path.join(root, 'static/hls/hls.min.js')).size > 500000, true);
   assert.match(read('static/hls/LICENSE'), /Apache License/);
+});
+
+test('vendors the incremental libavcodec HEVC WASM decoder and worker', () => {
+  assert.equal(
+    fs.statSync(path.join(root, 'static/libavcodec/libavcodec.wasm')).size > 700000,
+    true,
+  );
+  assert.match(read('static/libavcodec/LICENSE'), /GNU LESSER GENERAL PUBLIC LICENSE/);
+  const decodeWorker = read('static/hevc-stream/hevc-stream-worker.js');
+  const renderWorker = read('static/hevc-stream/hevc-render-worker.js');
+  assert.match(decodeWorker, /libavcodec/);
+  assert.match(decodeWorker, /hevc-render-worker/);
+  assert.match(renderWorker, /setInterval\(present/);
+  assert.match(renderWorker, /INTERVAL_MS = 40/);
+  assert.match(renderWorker, /MAX_FRAMES = 6/);
+  assert.match(read('js/streaming-hevc-decoder.mjs'), /feedAvcc/);
 });
 
 test('switches between native video and canvas output', () => {
@@ -60,19 +75,15 @@ test('keeps WHEP signaling in a dedicated WebRTC player', () => {
   assert.match(webrtc, /method:\s*'DELETE'/);
 });
 
-test('isolates FFmpeg lifecycle and both decode paths', () => {
-  const decoder = read('js/ffmpeg-decoder.mjs');
-  const config = read('js/config.mjs');
-  const execCalls = decoder.match(/\.exec\(/g) || [];
+test('single viewer has no ffmpeg.wasm runtime dependency', () => {
+  const main = read('js/main.mjs');
+  const app = read('js/viewer-app.mjs');
+  const html = read('h265-camera-viewer.html');
 
-  assert.equal(execCalls.length, 1);
-  assert.match(config, /\/static\/ffmpeg-st\//);
-  assert.match(decoder, /\.terminate\(\)/);
-  assert.match(decoder, /buildDecodeArgs/);
-  assert.match(decoder, /buildHevcDecodeArgs/);
-  assert.match(decoder, /shouldRotateFfmpeg/);
-  assert.match(decoder, /isFfmpegMemoryError/);
-  assert.equal(decoder.includes('probeResolution'), false);
+  assert.equal(main.includes('FfmpegDecoder'), false);
+  assert.equal(main.includes('FFmpegWASM'), false);
+  assert.equal(app.includes('ffmpeg.exec'), false);
+  assert.equal(html.includes('ffmpeg-core.wasm'), false);
 });
 
 test('keeps HLS and direct MP4 producers separate', () => {
@@ -95,7 +106,7 @@ test('wires a custom play/pause control with live vs playback behavior', () => {
   const native = read('js/native-media-player.mjs');
 
   // Native controls stay off; the app supplies its own play/pause.
-  assert.match(html, /<video id="nativeVideo" playsinline>/);
+  assert.match(html, /<video id="nativeVideo" playsinline muted autoplay>/);
   assert.match(html, /id="playPauseBtn"/);
   assert.match(ui, /bindPlayPause/);
   assert.match(ui, /setPlayPauseState/);

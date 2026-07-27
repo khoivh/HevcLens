@@ -2,6 +2,8 @@ export class ViewerUI {
   constructor(document) {
     this.document = document;
     this.canvas = document.getElementById('canvas');
+    this.moqCanvas = document.getElementById('moqCanvas');
+    this.streamCanvas = document.getElementById('streamCanvas');
     this.nativeVideo = document.getElementById('nativeVideo');
     this.urlInput = document.getElementById('urlInput');
     this.loadButton = document.getElementById('loadBtn');
@@ -42,13 +44,26 @@ export class ViewerUI {
 
   showNativeOutput() {
     this.canvas.style.display = 'none';
+    this.moqCanvas.style.display = 'none';
+    this.streamCanvas.style.display = 'none';
     this.nativeVideo.style.display = 'block';
     this.hideOverlay();
   }
 
   showCanvasOutput() {
     this.nativeVideo.style.display = 'none';
+    this.moqCanvas.style.display = 'none';
+    this.streamCanvas.style.display = 'none';
     this.canvas.style.display = 'block';
+  }
+
+  showMoqOutput(useWebCodecs, useStreamingHevc = false) {
+    this.nativeVideo.style.display = 'none';
+    this.canvas.style.display =
+      !useWebCodecs && !useStreamingHevc ? 'block' : 'none';
+    this.moqCanvas.style.display = useWebCodecs ? 'block' : 'none';
+    this.streamCanvas.style.display = useStreamingHevc ? 'block' : 'none';
+    this.hideOverlay();
   }
 
   setPlaybackControls(running, sourceType = null) {

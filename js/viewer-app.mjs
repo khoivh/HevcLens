@@ -1,10 +1,24 @@
-import { HlsSource } from './hls-source.mjs?v=viewer-20260715-13';
-import { Mp4Source } from './mp4-source.mjs?v=viewer-20260716-1';
+import { HlsSource } from './hls-source.mjs?v=viewer-20260724-libavcodec-3';
+import { Mp4Source } from './mp4-source.mjs?v=viewer-20260724-libavcodec-4';
 import {
   selectHlsPlaybackEngine,
   selectMp4PlaybackEngine,
 } from './playback-routing.mjs?v=viewer-20260715-14';
 import { isWebRtcUrl } from './webrtc-player.mjs?v=viewer-20260724-1';
+import { isMoqUrl } from './moq-player.mjs?v=viewer-20260724-libavcodec-3';
+
+function redactUrlCredentials(value) {
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) {
+      url.username = '***';
+      url.password = '***';
+    }
+    return url.href;
+  } catch (_) {
+    return value;
+  }
+}
 
 export class ViewerApp {
   constructor({
@@ -13,6 +27,7 @@ export class ViewerApp {
     renderer,
     nativePlayer,
     webRtcPlayer = null,
+    moqPlayer = null,
     utils,
     config,
     fetchImpl,
@@ -25,6 +40,7 @@ export class ViewerApp {
     this.renderer = renderer;
     this.nativePlayer = nativePlayer;
     this.webRtcPlayer = webRtcPlayer;
+    this.moqPlayer = moqPlayer;
     this.utils = utils;
     this.config = config;
     this.fetch = fetchImpl;
@@ -46,10 +62,10 @@ export class ViewerApp {
   }
 
   async initialize() {
-    this.ui.log('Loading ffmpeg-core.wasm single-thread (~31MB, lần đầu sẽ lâu)…');
-    this.ui.setStatus('Đang load ffmpeg-core.wasm…', 'loading');
+    this.ui.log('Loading libavcodec HEVC WASM 8-thread + SIMD…');
+    this.ui.setStatus('Đang load libavcodec WASM…', 'loading');
     await this.decoder.load();
-    this.ui.log('ffmpeg.wasm sẵn sàng.');
+    this.ui.log('libavcodec WASM streaming sẵn sàng.');
     this.ui.setReady();
   }
 
@@ -69,7 +85,8 @@ export class ViewerApp {
   stop() {
     this.state.restartRequest = null;
     this.state.stopped = true;
-    if (this.state.activeEngine === 'webrtc') this.webRtcPlayer?.stop();
+    if (this.state.activeEngine === 'moq') this.moqPlayer?.stop();
+    else if (this.state.activeEngine === 'webrtc') this.webRtcPlayer?.stop();
     else if (this.state.activeEngine === 'native') this.nativePlayer.stop();
     this.ui.setStatus('Đang dừng…', 'loading');
   }
@@ -77,7 +94,7 @@ export class ViewerApp {
   // Live (HLS) vs playback (MP4) is decided by the active source type: HLS is a
   // live stream, MP4 is on-demand playback.
   isLiveSource() {
-    return ['hls', 'webrtc'].includes(this.state.activeSourceType);
+    return ['hls', 'webrtc', 'moq'].includes(this.state.activeSourceType);
   }
 
   togglePlayPause() {
@@ -89,7 +106,8 @@ export class ViewerApp {
     if (this.state.paused) return;
     this.state.paused = true;
     this.ui.setPlayPauseState(true);
-    if (this.state.activeEngine === 'webrtc') this.webRtcPlayer?.pause();
+    if (this.state.activeEngine === 'moq') this.moqPlayer?.pause();
+    else if (this.state.activeEngine === 'webrtc') this.webRtcPlayer?.pause();
     else if (this.state.activeEngine === 'native') this.nativePlayer.pause();
     // FFmpeg path: the render loop reads state.paused and stops consuming the
     // decoded queue; producers self-throttle once the queue fills.
@@ -101,7 +119,9 @@ export class ViewerApp {
     this.state.paused = false;
     this.ui.setPlayPauseState(false);
 
-    if (this.state.activeEngine === 'webrtc') {
+    if (this.state.activeEngine === 'moq') {
+      this.moqPlayer?.resume();
+    } else if (this.state.activeEngine === 'webrtc') {
       try {
         await this.webRtcPlayer.resume();
       } catch (error) {
@@ -144,7 +164,7 @@ export class ViewerApp {
     this.state.stopped = false;
     this.ui.setPlaybackControls(true);
     this.ui.setStatus('Đang phân tích playlist…', 'loading');
-    this.ui.log('Bắt đầu stream: ' + masterUrl);
+    this.ui.log('Bắt đầu stream: ' + redactUrlCredentials(masterUrl));
 
     const sourceType = await this.resolveSourceType(masterUrl);
     const seekSeconds = sourceType === 'mp4' ? (startSeconds || 0) : 0;
@@ -156,23 +176,33 @@ export class ViewerApp {
       await this.runWebRtcPlayback(masterUrl);
       return;
     }
+    if (sourceType === 'moq') {
+      await this.runMoqPlayback(masterUrl);
+      return;
+    }
 
     let sourceUrl = masterUrl;
     const source = this.createSource(sourceType);
 
     if (sourceType === 'mp4') {
+      sourceUrl = this.browserMediaUrl(masterUrl);
       try {
         // Reuse the codec probed on the first open: seeking restarts run() with
         // the same file, and probeCodec() downloads/parses several MB (measured
         // 1.2–3.5s) just to read a codec string that never changes.
         let codec = this.state.activeCodec;
         if (!codec) {
-          codec = await source.probeCodec(masterUrl);
+          codec = await source.probeCodec(sourceUrl);
           this.state.activeCodec = codec;
         }
         const engine = selectMp4PlaybackEngine(codec);
         if (engine === 'native') {
-          await this.runNativePlayback(masterUrl, sourceType, 'native', 'H264 ' + codec);
+          await this.runNativePlayback(
+            sourceUrl,
+            sourceType,
+            'native',
+            'H264 ' + codec,
+          );
           return;
         }
         if (engine === 'unsupported') {
@@ -198,8 +228,13 @@ export class ViewerApp {
       }
 
       const hlsEngine = selectHlsPlaybackEngine({
-        hlsJsSupported: this.nativePlayer?.supportsHlsJs() || false,
-        nativeHlsSupported: this.nativePlayer?.supportsNativeHls() || false,
+        hlsJsSupported:
+          !/^h(?:vc1|ev1)/i.test(source.codec || '') &&
+          (this.nativePlayer?.supportsHlsJs() || false),
+        nativeHlsSupported:
+          !this.hasUrlCredentials(sourceUrl) &&
+          !/^h(?:vc1|ev1)/i.test(source.codec || '') &&
+          (this.nativePlayer?.supportsNativeHls() || false),
       });
       if (hlsEngine !== 'ffmpeg') {
         try {
@@ -215,7 +250,7 @@ export class ViewerApp {
           }
           this.nativePlayer.stop();
           this.ui.log(
-            'Native HLS lỗi: ' + error.message + ' — fallback FFmpeg',
+            'Native HLS lỗi: ' + error.message + ' — fallback libavcodec',
             'warn',
           );
           this.ui.showCanvasOutput();
@@ -224,21 +259,27 @@ export class ViewerApp {
       }
     }
 
-    this.state.activeEngine = 'ffmpeg';
-    this.ui.showCanvasOutput();
+    this.state.activeEngine = 'libavcodec';
+    if (this.ui.showMoqOutput) this.ui.showMoqOutput(false, true);
+    else this.ui.showCanvasOutput();
+    await this.decoder.load?.();
     // `sourceUrl` is already the resolved media playlist for HLS (resolved once
     // above, before the native attempt). Resolving again here just re-polls the
     // same playlist and delays first frame, so the FFmpeg path reuses it as-is.
 
     const decodedQueue = [];
-    const stats = { droppedSegments: 0, completed: false, error: null };
+    const stats = {
+      droppedSegments: 0,
+      renderedFrames: 0,
+      completed: false,
+      error: null,
+    };
     this.ui.log(
       'Pipeline ' + sourceType.toUpperCase() +
-      ': FFmpeg → YUV420p → WebGL | ' + this.config.targetFps + ' fps',
+      ': MP4Box → libavcodec WASM streaming → WebGL',
     );
 
-    // TIMING: measure time-to-first-renderable-frame for the FFmpeg path.
-    const ffmpegStart = this.now();
+    const libavcodecStart = this.now();
     let firstFrameLogged = false;
 
     const producer = (
@@ -253,49 +294,21 @@ export class ViewerApp {
       stats.completed = true;
     });
 
-    let wasPaused = false;
-    while (!this.state.stopped && (!stats.completed || decodedQueue.length > 0)) {
+    while (!this.state.stopped && !stats.completed) {
       if (stats.error) break;
-
-      if (this.state.paused) {
-        // Idle while paused. Producers keep the queue capped: MP4 blocks (so we
-        // resume on the next unshown frame), HLS drops the oldest (so the queue
-        // trails the live edge).
-        wasPaused = true;
-        await this.sleep(50);
-        continue;
-      }
-      if (wasPaused) {
-        wasPaused = false;
-        // Live resume → skip everything buffered while paused and show the
-        // newest decoded segment. Playback resume keeps the queue untouched so
-        // it continues from the next frame.
-        if (this.isLiveSource() && decodedQueue.length > 1) {
-          const dropped = decodedQueue.length - 1;
-          decodedQueue.splice(0, dropped);
-          stats.droppedSegments += dropped;
-        }
-      }
-
-      if (decodedQueue.length === 0) {
-        await this.sleep(20);
-        continue;
-      }
-
-      const decoded = decodedQueue.shift();
-      if (!firstFrameLogged) {
+      if (!firstFrameLogged && stats.renderedFrames > 0) {
         firstFrameLogged = true;
         this.ui.log('⏱ ' + sourceType.toUpperCase() +
-          ' time-to-first-frame: ' + Math.round(this.now() - ffmpegStart) + 'ms');
+          ' time-to-first-access-unit: ' +
+          Math.round(this.now() - libavcodecStart) + 'ms');
+        this.ui.hideOverlay();
       }
-      const renderedFrames = await this.playDecodedSegment(decoded);
       this.ui.setStatus(
-        'Live H265 — ' + decoded.sourceSize.width + 'x' + decoded.sourceSize.height +
-        ' @ ' + this.config.targetFps + ' fps | ' + renderedFrames +
-        ' frames | decode ' + decoded.decodeMs + 'ms | drop ' + stats.droppedSegments,
+        'H265 libavcodec streaming | ' + stats.renderedFrames +
+        ' access units | drop ' + stats.droppedSegments,
         'ok',
       );
-      this.ui.hideOverlay();
+      await this.sleep(50);
     }
 
     await producer;
@@ -394,11 +407,47 @@ export class ViewerApp {
     }
   }
 
+  async runMoqPlayback(url) {
+    if (!this.moqPlayer?.isSupported()) {
+      this.cleanup('Trình duyệt không hỗ trợ WebTransport', 'error');
+      return;
+    }
+    this.state.activeEngine = 'moq';
+    this.ui.setStatus('Đang kết nối MediaMTX MoQ…', 'loading');
+    this.ui.log(
+      'Pipeline MOQ: WebTransport → H264 WebCodecs / H265 libavcodec WASM streaming',
+    );
+
+    try {
+      const codec = await this.moqPlayer.play(url);
+      const useWebCodecs = /^avc3/i.test(codec);
+      this.ui.showMoqOutput(useWebCodecs, !useWebCodecs);
+      this.ui.setStatus(
+        useWebCodecs
+          ? 'Live MoQ H264 — WebCodecs'
+          : 'Live MoQ H265 — libavcodec WASM → OffscreenCanvas/WebGL2',
+        'ok',
+      );
+      while (!this.state.stopped && !this.moqPlayer.getError()) {
+        await this.sleep(100);
+      }
+      const error = this.moqPlayer.getError();
+      if (error && !this.state.stopped) throw error;
+      this.moqPlayer.stop();
+      this.cleanup();
+    } catch (error) {
+      this.moqPlayer.stop();
+      this.ui.log('Lỗi MoQ: ' + error.message, 'error');
+      this.cleanup('Lỗi phát MoQ', 'error');
+    }
+  }
+
   // URLs with a .mp4/.m3u8 extension are trusted from the string alone. For an
   // extensionless URL (e.g. .../replay?type=h264) we HEAD-probe the Content-Type
   // so a direct MP4 is routed to the native <video> path instead of being
   // mis-parsed as an HLS playlist. On any probe failure we keep the old guess.
   async resolveSourceType(url) {
+    if (isMoqUrl(url)) return 'moq';
     if (isWebRtcUrl(url)) return 'webrtc';
     if (this.utils.hasExplicitMediaExtension(url)) {
       return this.utils.detectSourceType(url);
@@ -406,7 +455,7 @@ export class ViewerApp {
     try {
       // 1-byte ranged GET, not HEAD: some servers reject HEAD (405) but still
       // return the Content-Type on a ranged GET.
-      const response = await this.fetch(url, {
+      const response = await this.fetchWithUrlCredentials(url, {
         cache: 'no-store',
         headers: { Range: 'bytes=0-0' },
       });
@@ -419,8 +468,68 @@ export class ViewerApp {
       }
     } catch (error) {
       this.ui.log('Không probe được Content-Type: ' + error.message, 'warn');
+      try {
+        const proxyUrl = this.browserMediaUrl(url);
+        if (proxyUrl !== url) {
+          const response = await this.fetch(proxyUrl, {
+            cache: 'no-store',
+            headers: { Range: 'bytes=0-0' },
+          });
+          const probed = this.utils.sourceTypeFromContentType(
+            response.headers?.get?.('Content-Type'),
+          );
+          if (probed) {
+            this.ui.log('Nguồn nhận diện qua media proxy: ' + probed);
+            return probed;
+          }
+        }
+      } catch (proxyError) {
+        this.ui.log(
+          'Media proxy không probe được Content-Type: ' + proxyError.message,
+          'warn',
+        );
+      }
     }
     return this.utils.detectSourceType(url);
+  }
+
+  hasUrlCredentials(value) {
+    try {
+      const url = new URL(value);
+      return Boolean(url.username || url.password);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  browserMediaUrl(value) {
+    if (!globalThis.location?.origin) {
+      return value;
+    }
+    let url;
+    try {
+      url = new URL(value);
+    } catch (_) {
+      return value;
+    }
+    const privateHost = /^(?:localhost|127(?:\.\d+){3}|10(?:\.\d+){3}|192\.168(?:\.\d+){2})$/i
+      .test(url.hostname) ||
+      /^172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}$/.test(url.hostname);
+    if (!this.hasUrlCredentials(value) && !privateHost) return value;
+    return globalThis.location.origin +
+      '/api/media-proxy?url=' + encodeURIComponent(value);
+  }
+
+  fetchWithUrlCredentials(value, options = {}) {
+    const url = new URL(value);
+    if (!url.username) return this.fetch(value, options);
+    const headers = new Headers(options.headers || {});
+    const credentials = decodeURIComponent(url.username) + ':' +
+      decodeURIComponent(url.password);
+    headers.set('Authorization', 'Basic ' + btoa(credentials));
+    url.username = '';
+    url.password = '';
+    return this.fetch(url.href, { ...options, headers });
   }
 
   createSource(sourceType) {
@@ -432,6 +541,7 @@ export class ViewerApp {
       config: this.config,
       sleep: this.sleep,
       isStopped: () => this.state.stopped,
+      isPaused: () => this.state.paused,
     };
     if (this.sourceFactory) return this.sourceFactory(sourceType, dependencies);
     return sourceType === 'mp4'

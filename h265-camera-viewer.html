@@ -8,14 +8,14 @@
 <!--
   Pipeline:
     fetch index.m3u8  →  parse playlist (hỗ trợ master + media playlist)
-    → fetch init.mp4 + segment.mp4  →  ffmpeg.wasm demux+decode  →  canvas
+    → MP4Box demux → libavcodec WASM streaming → WebGL canvas
 
   Yêu cầu server phải trả header:
     Cross-Origin-Opener-Policy: same-origin
     Cross-Origin-Embedder-Policy: require-corp
   (serve_h265_test.py đã set sẵn)
 
-  ffmpeg single-thread core host tại /static/ffmpeg-st/ (tránh lỗi treo core-mt)
+  HEVC decoder 8-thread + SIMD host tại /static/libavcodec/
 -->
 
 <style>
@@ -54,7 +54,7 @@
   .player-shell { background: #000; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
   .player-output { position: relative; }
   canvas, video { width: 100%; aspect-ratio: 16/9; display: block; background: #000; }
-  #nativeVideo { display: none; }
+  #nativeVideo, #moqCanvas, #streamCanvas { display: none; }
 
   .status-bar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-top: 1px solid var(--border); background: var(--panel); font-family: var(--mono); font-size: 12px; color: var(--dim); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
@@ -81,14 +81,14 @@
 
 <header>
   <h1>H264/HEVC Camera Viewer</h1>
-  <span class="badge">ffmpeg.wasm</span>
+  <span class="badge">libavcodec WASM</span>
   <span class="badge" id="wasmBadge">wasm: chưa load</span>
 </header>
 
 <main>
   <div class="config-bar">
     <input id="urlInput" type="text"
-      placeholder="http://user:pass@host:8889/path/ hoặc URL .m3u8/.mp4"
+      placeholder="URL MediaMTX WebRTC/MoQ hoặc .m3u8/.mp4"
       value="" />
     <button class="btn" id="loadBtn" disabled>Tải luồng</button>
     <button class="btn" id="playPauseBtn" disabled>Tạm dừng</button>
@@ -104,15 +104,17 @@
   <div class="player-shell">
     <div class="player-output">
       <canvas id="canvas"></canvas>
-      <video id="nativeVideo" playsinline></video>
+      <canvas id="moqCanvas"></canvas>
+      <canvas id="streamCanvas"></canvas>
+      <video id="nativeVideo" playsinline muted autoplay></video>
       <div class="init-overlay" id="overlay">
         <div class="spinner"></div>
-        <span id="overlayText">Đang load ffmpeg.wasm…</span>
+        <span id="overlayText">Đang load libavcodec WASM…</span>
       </div>
     </div>
     <div class="status-bar">
       <span class="dot" id="dot"></span>
-      <span id="statusText">Đang khởi tạo ffmpeg.wasm</span>
+      <span id="statusText">Đang khởi tạo libavcodec WASM</span>
     </div>
   </div>
 
@@ -122,12 +124,10 @@
   </div>
 </main>
 
-<!-- ffmpeg.wasm — host local để tránh CORS/COEP với wasm binary -->
+<!-- Runtime dependencies are hosted locally to keep WASM/worker isolation stable. -->
 <script src="/h265-viewer-utils.js?v=20260621-4"></script>
-<script src="/h265-yuv-webgl.js?v=20260621-4"></script>
-<script src="/static/ffmpeg/ffmpeg.js"></script>
 <script src="/static/hls/hls.min.js"></script>
-<script type="module" src="/js/main.mjs?v=viewer-20260724-1"></script>
+<script type="module" src="/js/main.mjs?v=viewer-20260724-libavcodec-6"></script>
 
 </body>
 </html>
