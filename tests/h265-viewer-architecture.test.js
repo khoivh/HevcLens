@@ -54,7 +54,7 @@ test('keeps playback constants unchanged in one config module', () => {
   assert.match(config, /hlsConfig:\s*HLS_CONFIG/);
   assert.match(config, /mp4RangeBytes:\s*1 \* 1024 \* 1024/);
   assert.match(config, /mp4SegmentSeconds:\s*1/);
-  assert.match(config, /maxFfmpegGops:\s*100/);
+  assert.equal(config.includes('ffmpegCorePath'), false);
 });
 
 test('passes hls.js tuning into the single native player', () => {
@@ -84,6 +84,16 @@ test('single viewer has no ffmpeg.wasm runtime dependency', () => {
   assert.equal(main.includes('FFmpegWASM'), false);
   assert.equal(app.includes('ffmpeg.exec'), false);
   assert.equal(html.includes('ffmpeg-core.wasm'), false);
+});
+
+test('grid viewer uses libavcodec without ffmpeg.wasm assets', () => {
+  const html = read('h265-grid-viewer.html');
+  const main = read('js/grid/main-grid.mjs');
+
+  assert.equal(html.includes('static/ffmpeg'), false);
+  assert.equal(main.includes('FfmpegDecoder'), false);
+  assert.match(main, /StreamingHevcDecoder/);
+  assert.equal(fs.existsSync(path.join(root, 'static/ffmpeg-st/ffmpeg-core.wasm')), false);
 });
 
 test('keeps HLS and direct MP4 producers separate', () => {

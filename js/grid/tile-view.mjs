@@ -1,4 +1,4 @@
-// DOM for a single grid cell: a 2D canvas (FFmpeg path), a <video> (native
+// DOM for a single grid cell: a canvas (libavcodec path), a <video> (native
 // path), and a status/stats overlay. Only one of canvas/video is visible.
 
 export class TileView {

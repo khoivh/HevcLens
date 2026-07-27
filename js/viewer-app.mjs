@@ -109,7 +109,7 @@ export class ViewerApp {
     if (this.state.activeEngine === 'moq') this.moqPlayer?.pause();
     else if (this.state.activeEngine === 'webrtc') this.webRtcPlayer?.pause();
     else if (this.state.activeEngine === 'native') this.nativePlayer.pause();
-    // FFmpeg path: the render loop reads state.paused and stops consuming the
+    // libavcodec path: the render loop reads state.paused and stops consuming the
     // decoded queue; producers self-throttle once the queue fills.
     this.ui.setStatus('Đã tạm dừng', 'ok');
   }
@@ -236,7 +236,7 @@ export class ViewerApp {
           !/^h(?:vc1|ev1)/i.test(source.codec || '') &&
           (this.nativePlayer?.supportsNativeHls() || false),
       });
-      if (hlsEngine !== 'ffmpeg') {
+      if (hlsEngine !== 'libavcodec') {
         try {
           const label = hlsEngine === 'hlsjs'
             ? 'H264 HLS (hls.js)'
@@ -265,7 +265,7 @@ export class ViewerApp {
     await this.decoder.load?.();
     // `sourceUrl` is already the resolved media playlist for HLS (resolved once
     // above, before the native attempt). Resolving again here just re-polls the
-    // same playlist and delays first frame, so the FFmpeg path reuses it as-is.
+    // same playlist and delays first frame, so libavcodec reuses it as-is.
 
     const decodedQueue = [];
     const stats = {

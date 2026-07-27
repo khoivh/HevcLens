@@ -1,5 +1,5 @@
 import { GRID_CONFIG } from '../config.mjs?v=grid-20260715-19';
-import { FfmpegDecoder } from '../ffmpeg-decoder.mjs?v=grid-20260715-19';
+import { StreamingHevcDecoder } from '../streaming-hevc-decoder.mjs?v=grid-libavcodec-1';
 import { GridApp } from './grid-app.mjs?v=grid-20260715-19';
 import { parseCameraLines } from './camera-source.mjs?v=grid-20260715-19';
 
@@ -19,8 +19,7 @@ const dom = {
   startButton: document.getElementById('startBtn'),
   stopButton: document.getElementById('stopBtn'),
   demoButton: document.getElementById('demoBtn'),
-  poolSize: document.getElementById('poolSize'),
-  poolHint: document.getElementById('poolHint'),
+  decoderHint: document.getElementById('decoderHint'),
   aggregate: document.getElementById('aggregate'),
   grid: document.getElementById('grid'),
   log: document.getElementById('log'),
@@ -53,31 +52,25 @@ function requireGlobal(value, message) {
 
 const utils = requireGlobal(globalThis.H265ViewerUtils, 'Thiếu h265-viewer-utils.js');
 const webgl = requireGlobal(globalThis.H265YuvWebGL, 'Thiếu h265-yuv-webgl.js');
-const ffmpegWasm = requireGlobal(globalThis.FFmpegWASM, 'Thiếu ffmpeg.js');
-
-if (utils && webgl && ffmpegWasm) {
-  boot(utils, webgl, ffmpegWasm);
+if (utils && webgl) {
+  boot(utils, webgl);
 }
 
-function boot(utils, webgl, ffmpegWasm) {
-  const poolSize = Math.max(1, Math.min(12, parseInt(dom.poolSize.value, 10) || 6));
-  dom.poolSize.disabled = true;
-  dom.poolHint.textContent = 'Pool ' + poolSize + ' worker (H265 fallback WASM)';
+function boot(utils, webgl) {
 
   const app = new GridApp({
     document,
     container: dom.grid,
     maxCameras: MAX_CAMERAS,
-    poolSize,
-    createDecoder: () => new FfmpegDecoder({
-      FFmpegClass: ffmpegWasm.FFmpeg,
-      utils,
-      frameSize: webgl.yuv420FrameSize,
-      config: GRID_CONFIG,
-      // Per-decode logs from every tile would drown the panel; tiles surface
-      // their own errors through their status overlay.
-      log: () => {},
-      origin: window.location.origin,
+    createDecoder: ({ canvas, onFrame, onError }) => new StreamingHevcDecoder({
+      WorkerClass: globalThis.Worker,
+      canvas,
+      workerUrl: '/static/hevc-stream/hevc-stream-worker.js?v=grid-libavcodec-1',
+      wasmBinaryUrl: window.location.origin +
+        '/static/libavcodec/libavcodec.wasm?v=5.1.4-8t-simd-1',
+      onFrame,
+      onError,
+      threads: 1,
     }),
     YuvWebGLRenderer: webgl.YuvWebGLRenderer,
     utils,
@@ -121,12 +114,10 @@ function boot(utils, webgl, ffmpegWasm) {
     const stats = app.getAggregate();
     dom.aggregate.textContent =
       stats.activeCameras + ' cam (' + stats.nativeCount + ' native, ' +
-      stats.ffmpegCount + ' wasm) · ' + stats.totalFps + ' fps tổng · pool ' +
-      stats.poolBusy + '/' + stats.poolSize +
-      (stats.poolQueued ? ' · chờ ' + stats.poolQueued : '');
+      stats.libavcodecCount + ' libavcodec) · ' + stats.totalFps + ' fps tổng';
   }, AGGREGATE_INTERVAL_MS);
 
   app.initialize()
     .then(() => { dom.startButton.disabled = false; })
-    .catch(error => log('Lỗi khởi tạo pool: ' + error.message, 'error'));
+    .catch(error => log('Lỗi khởi tạo grid: ' + error.message, 'error'));
 }

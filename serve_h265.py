@@ -4,8 +4,7 @@ Simple HTTP server để test h265-camera-viewer.html độc lập.
 
 Serve:
   /h265-camera-viewer.html  → file HTML
-  /static/ffmpeg/           → ffmpeg.wasm wrapper
-  /static/ffmpeg-st/        → FFmpeg single-thread core
+  /static/libavcodec/       → incremental HEVC decoder WASM
   /static/mp4box/           → MP4Box parser
 
 Chạy từ thư mục bất kỳ:

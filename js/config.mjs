@@ -26,16 +26,14 @@ export const VIEWER_CONFIG = Object.freeze({
   // 8 MB range meant ~1.7s just to fetch the first block before playback.
   mp4RangeBytes: 1 * 1024 * 1024,
   mp4SegmentSeconds: 1,
-  maxFfmpegGops: 100,
   hlsPlaylistReadyRetries: 20,
   hlsPlaylistReadyRetryDelayMs: 300,
   // Start decoding as soon as one full segment (a complete GOP) is available.
   // Waiting for two segments added a segment-duration of latency to live open
-  // for no correctness benefit — the FFmpeg path decodes one segment at a time.
+  // for no correctness benefit — libavcodec consumes samples incrementally.
   hlsPlaylistReadyMinSegments: 1,
   hlsNativeFirstFrameTimeoutMs: 5000,
   hlsConfig: HLS_CONFIG,
-  ffmpegCorePath: '/static/ffmpeg-st/',
   mp4boxModuleUrl: '/static/mp4box/mp4box.all.js?v=2.3.0',
 });
 
@@ -49,5 +47,5 @@ export const GRID_CONFIG = Object.freeze({
   // fall back to FFmpeg/canvas.
   hlsEngine: 'auto',
   nativeRenderMode: 'canvas',
-  hlsFfmpegFallback: 'codec-error',
+  hlsLibavcodecFallback: 'codec-error',
 });

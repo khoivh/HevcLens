@@ -1,6 +1,6 @@
 # HevcLens
 
-**HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 Media-over-QUIC, WebRTC, HLS, or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available. The single-camera viewer sends HEVC from MoQ, HLS fMP4, and direct MP4 to one persistent libavcodec WebAssembly pipeline—no `ffmpeg.exec()` or `ffmpeg-core.wasm` startup is required.
+**HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 Media-over-QUIC, WebRTC, HLS, or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available. Both the single-camera and grid viewers send HEVC to persistent libavcodec WebAssembly decoders—no `ffmpeg.exec()` or `ffmpeg-core.wasm` runtime is required.
 
 > Browsers do not need native HEVC playback support. HevcLens demuxes containers with JavaScript/MP4Box, decodes HEVC with an eight-thread SIMD libavcodec WASM build, and renders YUV planes with WebGL.
 
@@ -237,11 +237,9 @@ Playback constants and asset locations are centralized in [`js/config.mjs`](js/c
 | --- | ---: | --- |
 | `targetFps` | `25` | Target render/decode frame rate |
 | `maxQueueSegments` | `1` | Maximum decoded segments waiting to render |
-| `mp4RangeBytes` | `8 * 1024 * 1024` | Size of each direct MP4 Range request |
-| `mp4SegmentSeconds` | `2` | Fallback GOP duration used for MP4 extraction |
-| `maxFfmpegGops` | `100` | Successful GOPs before rotating the FFmpeg worker |
+| `mp4RangeBytes` | `1 * 1024 * 1024` | Size of each direct MP4 Range request |
+| `mp4SegmentSeconds` | `1` | Sample-group duration used for MP4 extraction |
 | `webRtcConnectTimeoutMs` | `10000` | Time allowed for the first WebRTC video track |
-| `ffmpegCorePath` | `/static/ffmpeg-st/` | Single-thread FFmpeg core location |
 | `mp4boxModuleUrl` | `/static/mp4box/mp4box.all.js?v=2.3.0` | MP4Box module location |
 
 ## Project Structure
@@ -254,18 +252,18 @@ hevclens/
 ├── serve_h265.py               # Local development server
 ├── js/
 │   ├── config.mjs              # Playback and asset configuration
-│   ├── ffmpeg-decoder.mjs      # FFmpeg worker lifecycle and decoding
 │   ├── hls-source.mjs          # HLS parsing and live segment producer
 │   ├── main.mjs                # Browser dependency wiring and boot
 │   ├── mp4-source.mjs          # MP4 Range, MP4Box, and seek pipeline
 │   ├── native-media-player.mjs # HTML video and hls.js lifecycle
 │   ├── playback-routing.mjs    # Codec and capability routing
+│   ├── streaming-hevc-decoder.mjs # Incremental libavcodec worker client
 │   ├── webrtc-player.mjs       # MediaMTX WHEP signaling and native playback
 │   ├── ui.mjs                  # DOM, status, controls, and logging
 │   └── viewer-app.mjs          # Playback state and source orchestration
 ├── static/
-│   ├── ffmpeg/                 # ffmpeg.wasm browser wrapper
-│   ├── ffmpeg-st/              # Single-thread FFmpeg core and WASM
+│   ├── hevc-stream/            # Decode/render worker adapters
+│   ├── libavcodec/             # Incremental HEVC decoder and WASM
 │   ├── hls/                    # hls.js 1.6.16 and its license
 │   └── mp4box/                 # MP4Box.js and its license
 ├── tests/                      # Unit and architecture tests
@@ -284,26 +282,25 @@ The tests cover:
 
 - HLS master/media playlist parsing
 - Native MP4/HLS routing and lifecycle cleanup
-- hls.js fatal-error fallback to FFmpeg
+- hls.js fatal-error fallback to libavcodec
 - Gap segment handling
 - HEVC length-prefixed sample conversion to Annex-B
-- FFmpeg worker rotation and fatal-memory retry
+- Incremental libavcodec backpressure and reset behavior
 - MP4/seek architecture contracts
 - YUV420p frame sizing and WebGL shader behavior
 - Browser module and asset wiring
 
 ## Performance Notes
 
-- H264 native playback normally uses substantially less CPU and memory than FFmpeg/WASM.
+- H264 native playback normally uses substantially less CPU and memory than software WASM.
 - HEVC fallback decoding is performed in software and can consume significant CPU.
-- The active FFmpeg WASM core is approximately 31 MiB and may take time to load on the first visit.
+- The libavcodec WASM module is approximately 1.1 MiB and may take time to compile on first use.
 - 1080p decoding at 25 FPS depends heavily on the client CPU, stream bitrate, GOP size, and browser.
 - Direct MP4 Range requests reduce initial download size but do not eliminate the cost of software decoding.
-- Worker rotation can cause a short playback pause while the cached FFmpeg core is recreated.
 
 ## Current Limitations
 
-- Audio is available on the native H264 path; the FFmpeg/WebGL path remains video-only.
+- Audio is available on the native H264 path; the libavcodec/WebGL path remains video-only.
 - HLS input must use fragmented MP4, not MPEG-TS.
 - HEVC fallback is decoded in software; hardware acceleration depends on the browser native path.
 - Playback controls are intentionally minimal.
@@ -328,7 +325,7 @@ The direct MP4 endpoint does not support byte ranges. Enable Range requests and 
 
 ### `memory access out of bounds`
 
-HevcLens automatically reloads FFmpeg and retries one MP4 GOP. If the error repeats frequently, reduce the source resolution, frame rate, bitrate, or GOP size.
+Stop and reopen the stream to reset its libavcodec context. If the error repeats, reduce the source resolution, frame rate, bitrate, or GOP size.
 
 ### The viewer loads but no frame appears
 
@@ -337,7 +334,7 @@ Confirm that:
 - The MP4 video track is `avc1`, `avc3`, `hvc1`, or `hev1`.
 - HLS uses `#EXT-X-MAP` and fMP4 media segments.
 - The browser supports WebGL and WebAssembly.
-- The FFmpeg and MP4Box assets are available under `/static/`.
+- The libavcodec and MP4Box assets are available under `/static/`.
 
 ### MP4 seek returns to the first frame
 
@@ -350,7 +347,7 @@ Verify that the MP4 file contains valid sync samples and that the server honors 
 - Pause, resume, and playback speed
 - WebCodecs HEVC path when browser support is available
 - Adaptive frame dropping based on decode performance
-- Configurable worker rotation and Range sizes through the UI
+- Configurable decoder concurrency and Range sizes through the UI
 - Automated browser integration tests
 
 ## Contributing
@@ -366,4 +363,4 @@ Issues and pull requests are welcome. When changing playback behavior:
 
 This repository does not currently declare a project-level license. Add a root `LICENSE` file before publishing or accepting external contributions.
 
-Vendored dependencies retain their own licenses. See [`static/mp4box/LICENSE`](static/mp4box/LICENSE) and [`static/hls/LICENSE`](static/hls/LICENSE). Review the applicable FFmpeg, ffmpeg.wasm, codec, and WebAssembly build licenses before redistribution.
+Vendored dependencies retain their own licenses. See [`static/mp4box/LICENSE`](static/mp4box/LICENSE), [`static/hls/LICENSE`](static/hls/LICENSE), and [`static/libavcodec/LICENSE`](static/libavcodec/LICENSE). Review the applicable FFmpeg/libavcodec, codec, and WebAssembly build licenses before redistribution.
