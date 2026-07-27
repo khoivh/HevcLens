@@ -23,3 +23,10 @@ test('shader samples all YUV planes and emits RGBA', () => {
 test('reuses allocated textures between frames', () => {
   assert.match(YuvWebGLRenderer.prototype.uploadPlane.toString(), /texSubImage2D/);
 });
+
+test('supports independent planes from the incremental HEVC decoder', () => {
+  const source = YuvWebGLRenderer.prototype.renderPlanes.toString();
+  assert.match(source, /bitDepth/);
+  assert.match(source, /streamingPlanes/);
+  assert.match(source, /uploadPlane/);
+});
