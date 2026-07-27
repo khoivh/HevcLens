@@ -252,12 +252,13 @@ function drain() {
   }
 }
 
-async function initialize(wasmBinaryUrl, canvas) {
+async function initialize(wasmBinaryUrl, canvas, threads = 8) {
   moduleInstance = await self.createLibavcodecModule({
     locateFile: path => path.endsWith('.wasm')
       ? wasmBinaryUrl
       : '/static/libavcodec/' + path,
     mainScriptUrlOrBlob: '/static/libavcodec/libavcodec.js?v=8t-simd-1',
+    pthreadPoolSize: threads,
   });
   api = {
     create: moduleInstance.cwrap('stream_decoder_create', 'number', ['number']),
@@ -288,7 +289,7 @@ async function initialize(wasmBinaryUrl, canvas) {
     ),
     release: moduleInstance.cwrap('stream_decoder_release', null, ['number']),
   };
-  decoder = api.create(8);
+  decoder = api.create(threads);
   if (!decoder) throw new Error('Không tạo được HEVC streaming decoder');
   if (canvas) {
     rendererWorker = new Worker('/static/hevc-stream/hevc-render-worker.js?v=3');
@@ -313,7 +314,7 @@ self.onmessage = async event => {
   const message = event.data;
   try {
     if (message.type === 'init') {
-      await initialize(message.wasmBinaryUrl, message.canvas);
+      await initialize(message.wasmBinaryUrl, message.canvas, message.threads);
       self.postMessage({ type: 'ready' });
       return;
     }

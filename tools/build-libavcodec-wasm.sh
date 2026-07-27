@@ -61,4 +61,10 @@ emcc "$repo_dir/tools/libavcodec-wasm-wrapper.c" \
   -sEXPORTED_RUNTIME_METHODS='["cwrap","HEAPU8","HEAPU16"]' \
   -o "$output_dir/libavcodec.js"
 
+# Emscripten emits the pool size as a constant. Make it configurable so the
+# single viewer can use eight threads while each grid tile uses one.
+sed -i \
+  's/var pthreadPoolSize=8;/var pthreadPoolSize=Module["pthreadPoolSize"]||8;/' \
+  "$output_dir/libavcodec.js"
+
 cp "$source_dir/COPYING.LGPLv2.1" "$output_dir/LICENSE"

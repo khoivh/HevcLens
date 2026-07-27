@@ -82,6 +82,21 @@ test('loads a worker and feeds access units without waiting for a GOP', async ()
   assert.deepEqual(Array.from(new Uint8Array(feed.data)), [0, 0, 0, 1, 0x26, 1]);
 });
 
+test('passes the requested decoder thread count to the worker', async () => {
+  const decoder = new StreamingHevcDecoder({
+    WorkerClass: FakeWorker,
+    workerUrl: '/worker.js',
+    wasmBinaryUrl: '/decoder.wasm',
+    onFrame() {},
+    onError(error) { throw error; },
+    threads: 1,
+  });
+  await decoder.load();
+
+  const init = FakeWorker.instance.messages.find(message => message.type === 'init');
+  assert.equal(init.threads, 1);
+});
+
 test('applies bounded backpressure to the streaming worker', async () => {
   const decoder = new StreamingHevcDecoder({
     WorkerClass: FakeWorker,

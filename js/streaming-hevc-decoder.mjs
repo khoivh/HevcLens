@@ -87,6 +87,7 @@ export class StreamingHevcDecoder {
     onFrame,
     onError,
     maxPending = 24,
+    threads = 8,
   }) {
     this.WorkerClass = WorkerClass;
     this.canvas = canvas;
@@ -95,6 +96,7 @@ export class StreamingHevcDecoder {
     this.onFrame = onFrame;
     this.onError = onError;
     this.maxPending = maxPending;
+    this.threads = threads;
     this.worker = null;
     this.pending = 0;
     this.sequence = 0;
@@ -134,6 +136,7 @@ export class StreamingHevcDecoder {
     const message = {
       type: 'init',
       wasmBinaryUrl: this.wasmBinaryUrl,
+      threads: this.threads,
     };
     const transfers = [];
     if (this.canvas?.transferControlToOffscreen) {
