@@ -1,25 +1,45 @@
 # HevcLens
 
-**HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 WebRTC, HLS, or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available, while HEVC HLS/MP4 retains the FFmpeg WebAssembly and WebGL fallback—no server-side transcoding is required.
+**HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 Media-over-QUIC, WebRTC, HLS, or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available. The single-camera viewer sends HEVC from MoQ, HLS fMP4, and direct MP4 to one persistent libavcodec WebAssembly pipeline—no `ffmpeg.exec()` or `ffmpeg-core.wasm` startup is required.
 
-> Browsers do not need native HEVC playback support. HevcLens does not pass H.265 to an HTML `<video>` element; it performs software decoding inside `ffmpeg.wasm` and draws the decoded frames on a WebGL canvas.
+> Browsers do not need native HEVC playback support. HevcLens demuxes containers with JavaScript/MP4Box, decodes HEVC with an eight-thread SIMD libavcodec WASM build, and renders YUV planes with WebGL.
 
 ## Features
 
 - Plays live **HLS with fragmented MP4 (fMP4)** segments.
 - Plays MediaMTX WebRTC streams through its WHEP endpoint with URL credentials.
-- Plays H264 HLS through hls.js/MSE or native HLS, with FFmpeg fallback.
+- Plays H264 HLS through hls.js/MSE or native HLS, with libavcodec fallback for HEVC fMP4.
 - Opens direct H264 MP4 tracks (`avc1`, `avc3`) with native `<video>` playback.
-- Opens direct HEVC MP4 tracks (`hvc1`, `hev1`) through bounded HTTP Range requests and FFmpeg.
+- Opens direct HEVC MP4 tracks (`hvc1`, `hev1`) through bounded HTTP Range requests, MP4Box, and libavcodec streaming.
 - Seeks direct MP4 files by absolute time and resumes from the preceding random-access point (RAP).
 - Decodes at the source resolution and targets **25 FPS**.
 - Renders YUV420p directly with WebGL shaders, avoiding a full JavaScript RGBA conversion.
-- Keeps a one-segment queue for low-latency live playback.
-- Rotates the FFmpeg worker after 100 decoded GOPs to release WebAssembly heap memory.
-- Reloads FFmpeg and retries the current MP4 GOP once after a fatal WASM memory error.
+- Keeps bounded packet and presentation queues for low-latency live playback.
 - Runs without a build step or server-side media processing.
 
 ## Supported Inputs
+
+### Media-over-QUIC (MediaMTX)
+
+Paste the HTTPS MediaMTX MoQ reader-page URL:
+
+```text
+https://user:password@host:8892/camera/
+```
+
+HevcLens connects to the page's `fingerprint` and `moq` endpoints using
+WebTransport with protocol `moqt-18`, subscribes to the MediaMTX catalog, and
+accepts `avc3` or `hev1` video tracks. H264 access units are decoded with
+WebCodecs. HEVC access units are converted from AVCC to Annex-B and fed
+immediately to a persistent, eight-thread FFmpeg `libavcodec` WASM context through
+`avcodec_send_packet()` / `avcodec_receive_frame()`. Decoded planes are rendered
+inside the worker through OffscreenCanvas/WebGL2, so playback does not wait for
+a complete GOP. Decoder and renderer run in separate workers so decode bursts do
+not block the presentation clock.
+
+MoQ playback currently requires a Chromium-family browser with WebTransport and
+WebCodecs. The MediaMTX server must allow the viewer origin to fetch the
+fingerprint when the viewer is hosted on a different origin.
 
 ### WebRTC (MediaMTX/WHEP)
 
@@ -37,18 +57,18 @@ recommended, for example `password%40X`.
 
 H264 WebRTC uses the browser's native decoder. H265 WebRTC also requires native
 H265 WebRTC support in the browser/OS. Unlike MP4 and HLS, an unsupported WebRTC
-codec cannot be handed to ffmpeg.wasm after negotiation: the browser rejects the
+codec cannot be handed to libavcodec after negotiation: the browser rejects the
 codec while creating the peer connection, before JavaScript can access its media
 payload.
 
 ### HLS
 
-HevcLens supports H264 playlists through hls.js/MSE or native browser HLS. If those routes are unavailable or fail during startup, the existing FFmpeg path supports fragmented-MP4 playlists containing H264 or HEVC:
+HevcLens supports H264 playlists through hls.js/MSE or native browser HLS. If those routes are unavailable or fail during startup, MP4Box extracts HEVC access units from fragmented-MP4 playlists for libavcodec:
 
 - `index.m3u8` master or media playlist
 - `#EXT-X-MAP` initialization segment
 - fMP4 media segments
-- H264/AVC or HEVC/H.265 video
+- HEVC/H.265 video for the libavcodec fallback
 
 MPEG-TS HLS is not supported by the current pipeline.
 
@@ -69,8 +89,7 @@ Direct MP4 playback expects:
 | JavaScript ES modules | Application structure and playback orchestration |
 | hls.js 1.6.16 | Cross-browser H264 HLS playback through MSE and native decoding |
 | HTML `<video>` | Native H264 MP4 playback, audio, buffering, and seeking |
-| `ffmpeg.wasm` 0.12.9 | Client-side HEVC demuxing and software decoding |
-| FFmpeg 5.1.4 core | HEVC decoding to raw YUV420p frames |
+| FFmpeg 5.1.4 libavcodec WASM | Incremental HEVC decoding for MoQ, HLS fMP4, and MP4 |
 | MP4Box.js 2.3.0 | Incremental MP4 parsing, HEVC sample extraction, and RAP seeking |
 | WebAssembly | Runs the FFmpeg decoder inside the browser |
 | WebGL | Uploads Y, U, and V planes and converts YUV to RGB in a fragment shader |
@@ -79,7 +98,7 @@ Direct MP4 playback expects:
 
 ## How It Works
 
-HevcLens selects a native browser path for H264 and retains FFmpeg/WebGL for HEVC or HLS fallback.
+HevcLens selects a native browser path for H264 and MP4Box/libavcodec/WebGL for HEVC.
 
 ### Native H264 Pipeline
 
@@ -100,11 +119,11 @@ Resolve media playlist
         ↓
 Fetch EXT-X-MAP init segment + newest fMP4 segment
         ↓
-Combine init + media segment in ffmpeg.wasm MEMFS
+MP4Box extracts length-prefixed HEVC access units
         ↓
-FFmpeg: HEVC → YUV420p raw frames
+Persistent libavcodec: HEVC → YUV planes
         ↓
-One-segment decoded queue
+Bounded presentation queue
         ↓
 WebGL Y/U/V textures → RGB canvas
 ```
@@ -116,17 +135,17 @@ For live playback, old playlist entries are ignored on startup. If multiple new 
 ```text
 MP4 URL
    ↓
-HEAD request → Content-Length
+1-byte Range probe → Content-Length
    ↓
 8 MiB HTTP Range requests
    ↓
 MP4Box incremental parsing
    ↓
-Extract hvc1/hev1 samples at GOP boundaries
+Extract hvc1/hev1 samples incrementally
    ↓
-Length-prefixed HEVC → Annex-B + VPS/SPS/PPS
+Length-prefixed HEVC → Annex-B
    ↓
-FFmpeg: HEVC → YUV420p raw frames
+Persistent libavcodec → YUV planes
    ↓
 WebGL Y/U/V textures → RGB canvas
 ```
@@ -135,11 +154,9 @@ Seeking recreates the MP4 parser, asks MP4Box for the nearest RAP at or before t
 
 ### Memory Management
 
-A 50-frame 1080p GOP can produce roughly 148 MiB of raw YUV420p data. Repeated FFmpeg executions may grow or fragment the WebAssembly heap. HevcLens therefore:
-
-1. Keeps at most one decoded segment queued.
-2. Deletes temporary files from FFmpeg MEMFS after every decode.
-3. Recreates the FFmpeg worker after 100 successful GOPs.
+HEVC is decoded one access unit at a time. The decoder uses bounded backpressure,
+the presentation worker keeps at most six frames, and returned YUV buffers are
+reused instead of accumulating raw GOP output or temporary MEMFS files.
 4. Retries one MP4 GOP after `out of memory` or `memory access out of bounds` failures.
 
 ## Quick Start
@@ -166,7 +183,7 @@ Open:
 http://localhost:8765/h265-camera-viewer.html
 ```
 
-Paste a MediaMTX WebRTC URL, an HLS `.m3u8` URL, or a direct `.mp4` URL into the input field, then select **Tải luồng**.
+Paste a MediaMTX MoQ/WebRTC URL, an HLS `.m3u8` URL, or a direct `.mp4` URL into the input field, then select **Tải luồng**.
 
 For direct MP4 playback, enter an absolute number of seconds and select **Seek MP4** to restart playback from the nearest preceding RAP.
 
