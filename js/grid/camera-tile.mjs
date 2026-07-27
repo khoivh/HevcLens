@@ -223,6 +223,8 @@ export class CameraTile {
     // unlike requestVideoFrameCallback it keeps ticking without a compositor
     // (headless, backgrounded tab).
     let lastFrameCount = null;
+    let lastDroppedCount = null;
+    let lastSampleAt = this.now();
 
     while (!this.stopped && !this.nativePlayer.isEnded()) {
       const error = this.nativePlayer.getError?.();
@@ -234,13 +236,22 @@ export class CameraTile {
 
       const quality = video.getVideoPlaybackQuality?.();
       if (quality) {
+        const sampledAt = this.now();
+        const elapsedSeconds = Math.max(
+          0.001,
+          (sampledAt - lastSampleAt) / 1000,
+        );
         const decoded = quality.totalVideoFrames;
         if (lastFrameCount !== null) {
-          this.stats.fps = decoded - lastFrameCount;
+          this.stats.fps = Math.round((decoded - lastFrameCount) / elapsedSeconds);
           this.stats.renderedFrames = decoded;
         }
+        if (lastDroppedCount !== null) {
+          this.stats.dropped = quality.droppedVideoFrames - lastDroppedCount;
+        }
         lastFrameCount = decoded;
-        this.stats.dropped = quality.droppedVideoFrames;
+        lastDroppedCount = quality.droppedVideoFrames;
+        lastSampleAt = sampledAt;
       }
 
       this.emitStats();

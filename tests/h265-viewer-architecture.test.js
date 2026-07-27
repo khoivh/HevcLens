@@ -95,6 +95,10 @@ test('grid viewer uses libavcodec without ffmpeg.wasm assets', () => {
   assert.match(main, /StreamingHevcDecoder/);
   assert.equal(fs.existsSync(path.join(root, 'static/ffmpeg-st/ffmpeg-core.wasm')), false);
   assert.match(read('js/config.mjs'), /nativeRenderMode:\s*'video'/);
+  assert.match(read('js/config.mjs'), /maxBufferLength:\s*4/);
+  assert.match(read('js/config.mjs'), /maxMaxBufferLength:\s*8/);
+  assert.match(read('js/config.mjs'), /startStaggerMs:\s*80/);
+  assert.match(read('js/config.mjs'), /capLevelToPlayerSize:\s*true/);
 });
 
 test('keeps HLS and direct MP4 producers separate', () => {

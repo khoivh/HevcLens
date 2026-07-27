@@ -23,6 +23,9 @@ export class TileView {
     this.video.className = 'tile-surface';
     this.video.muted = true;
     this.video.playsInline = true;
+    this.video.preload = 'auto';
+    this.video.disablePictureInPicture = true;
+    this.video.disableRemotePlayback = true;
     this.video.hidden = true;
 
     this.badge = document.createElement('div');

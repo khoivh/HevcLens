@@ -16,6 +16,22 @@ const HLS_CONFIG = Object.freeze({
   startupRetryDelayMs: 300,
 });
 
+const GRID_HLS_CONFIG = Object.freeze({
+  ...HLS_CONFIG,
+  // Sixteen independent MSE buffers at the viewer defaults consume enough
+  // memory and GPU upload bandwidth to starve video presentation. A live grid
+  // only needs a short window near the edge.
+  backBufferLength: 0,
+  maxBufferLength: 4,
+  maxMaxBufferLength: 8,
+  maxBufferSize: 8 * 1024 * 1024,
+  liveSyncDurationCount: 2,
+  // When a master playlist offers renditions, do not decode pixels that cannot
+  // be displayed inside a grid cell.
+  capLevelToPlayerSize: true,
+  ignoreDevicePixelRatio: true,
+});
+
 export const VIEWER_CONFIG = Object.freeze({
   targetFps: 25,
   webRtcConnectTimeoutMs: 10000,
@@ -39,6 +55,7 @@ export const VIEWER_CONFIG = Object.freeze({
 
 export const GRID_CONFIG = Object.freeze({
   ...VIEWER_CONFIG,
+  hlsConfig: GRID_HLS_CONFIG,
   // Keep the grid playback cadence identical to the known-good single viewer.
   targetFps: VIEWER_CONFIG.targetFps,
   maxQueueSegments: VIEWER_CONFIG.maxQueueSegments,
@@ -49,5 +66,6 @@ export const GRID_CONFIG = Object.freeze({
   // Let the compositor present H264 directly. Copying every native frame into
   // a 2D canvas costs a full-frame read/draw and caused visible FPS drops.
   nativeRenderMode: 'video',
+  startStaggerMs: 80,
   hlsLibavcodecFallback: 'codec-error',
 });
