@@ -264,6 +264,7 @@ hevclens/
 ├── static/
 │   ├── hevc-stream/            # Decode/render worker adapters
 │   ├── libavcodec/             # Incremental HEVC decoder and WASM
+│   ├── libavcodec-grid/        # One-thread, 64 MiB-heap grid decoder build
 │   ├── hls/                    # hls.js 1.6.16 and its license
 │   └── mp4box/                 # MP4Box.js and its license
 ├── tests/                      # Unit and architecture tests

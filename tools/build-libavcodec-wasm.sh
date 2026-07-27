@@ -4,7 +4,9 @@ set -euo pipefail
 source_dir=${1:?usage: build-libavcodec-wasm.sh /path/to/FFmpeg}
 repo_dir=$(cd "$(dirname "$0")/.." && pwd)
 build_dir=/tmp/libavcodec-wasm-build
-output_dir="$repo_dir/static/libavcodec"
+output_dir=${LIBAVCODEC_OUTPUT_DIR:-"$repo_dir/static/libavcodec"}
+pthread_pool_size=${LIBAVCODEC_PTHREAD_POOL_SIZE:-8}
+initial_memory=${LIBAVCODEC_INITIAL_MEMORY:-536870912}
 
 rm -rf "$build_dir"
 mkdir -p "$build_dir" "$output_dir"
@@ -51,9 +53,9 @@ emcc "$repo_dir/tools/libavcodec-wasm-wrapper.c" \
   -pthread \
   -msimd128 \
   -sUSE_PTHREADS=1 \
-  -sPTHREAD_POOL_SIZE=8 \
+  -sPTHREAD_POOL_SIZE="$pthread_pool_size" \
   -sALLOW_MEMORY_GROWTH=0 \
-  -sINITIAL_MEMORY=536870912 \
+  -sINITIAL_MEMORY="$initial_memory" \
   -sMODULARIZE=1 \
   -sEXPORT_NAME=createLibavcodecModule \
   -sENVIRONMENT=worker \
@@ -64,7 +66,7 @@ emcc "$repo_dir/tools/libavcodec-wasm-wrapper.c" \
 # Emscripten emits the pool size as a constant. Make it configurable so the
 # single viewer can use eight threads while each grid tile uses one.
 sed -i \
-  's/var pthreadPoolSize=8;/var pthreadPoolSize=Module["pthreadPoolSize"]||8;/' \
+  "s/var pthreadPoolSize=$pthread_pool_size;/var pthreadPoolSize=Module[\"pthreadPoolSize\"]||$pthread_pool_size;/" \
   "$output_dir/libavcodec.js"
 
 cp "$source_dir/COPYING.LGPLv2.1" "$output_dir/LICENSE"

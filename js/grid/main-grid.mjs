@@ -65,9 +65,9 @@ function boot(utils, webgl) {
     createDecoder: ({ canvas, onFrame, onError }) => new StreamingHevcDecoder({
       WorkerClass: globalThis.Worker,
       canvas,
-      workerUrl: '/static/hevc-stream/hevc-stream-worker.js?v=grid-libavcodec-1',
+      workerUrl: '/static/hevc-stream/hevc-stream-worker.js?grid=1&v=grid-libavcodec-2',
       wasmBinaryUrl: window.location.origin +
-        '/static/libavcodec/libavcodec.wasm?v=5.1.4-8t-simd-1',
+        '/static/libavcodec-grid/libavcodec.wasm?v=5.1.4-1t-64m-simd-1',
       onFrame,
       onError,
       threads: 1,

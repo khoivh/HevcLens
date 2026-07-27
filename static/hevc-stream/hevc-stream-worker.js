@@ -1,7 +1,11 @@
 /* HEVC incremental worker adapter for the vendored FFmpeg libavcodec WASM. */
 'use strict';
 
-importScripts('/static/libavcodec/libavcodec.js?v=8t-simd-1');
+const gridRuntime = new URL(self.location.href).searchParams.has('grid');
+const moduleBaseUrl = gridRuntime
+  ? '/static/libavcodec-grid/'
+  : '/static/libavcodec/';
+importScripts(moduleBaseUrl + 'libavcodec.js?v=simd-2');
 
 if (self.name !== 'em-pthread') {
 
@@ -256,8 +260,8 @@ async function initialize(wasmBinaryUrl, canvas, threads = 8) {
   moduleInstance = await self.createLibavcodecModule({
     locateFile: path => path.endsWith('.wasm')
       ? wasmBinaryUrl
-      : '/static/libavcodec/' + path,
-    mainScriptUrlOrBlob: '/static/libavcodec/libavcodec.js?v=8t-simd-1',
+      : moduleBaseUrl + path,
+    mainScriptUrlOrBlob: moduleBaseUrl + 'libavcodec.js?v=simd-2',
     pthreadPoolSize: threads,
   });
   api = {
