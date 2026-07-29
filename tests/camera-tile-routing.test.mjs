@@ -66,6 +66,21 @@ test('HLS with hls.js support takes the browser path, not libavcodec', async () 
   assert.equal(calls[0].engine, 'hlsjs');
 });
 
+test('MediaMTX MoQ URL takes the WebTransport path instead of HLS fetch', async () => {
+  const { tile, calls } = createTile({
+    sourceType: 'hls',
+    hlsJsSupported: true,
+  });
+  tile.runMoq = async url => {
+    calls.push({ path: 'moq', url });
+  };
+  const url = 'https://camera.local:8892/live/';
+
+  await tile.start(url);
+
+  assert.deepEqual(calls, [{ path: 'moq', url }]);
+});
+
 test('HLS prefers hls.js over native HLS when both are available', async () => {
   const { tile, calls } = createTile({
     sourceType: 'hls',

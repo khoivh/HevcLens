@@ -22,7 +22,8 @@
 
 ### Media-over-QUIC (MediaMTX)
 
-Paste the HTTPS MediaMTX MoQ reader-page URL:
+Paste the HTTPS MediaMTX MoQ reader-page URL into either the single viewer or
+one URL line in the grid viewer:
 
 ```text
 https://user:password@host:8892/camera/

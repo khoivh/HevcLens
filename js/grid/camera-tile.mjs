@@ -5,6 +5,10 @@
 import { HlsSource } from '../hls-source.mjs?v=grid-20260715-19';
 import { Mp4Source } from '../mp4-source.mjs';
 import {
+  MoqPlayer,
+  isMoqUrl,
+} from '../moq-player.mjs?v=viewer-20260729-no-drop-1';
+import {
   selectHlsPlaybackEngine,
   selectMp4PlaybackEngine,
 } from '../playback-routing.mjs?v=grid-20260715-19';
@@ -24,6 +28,8 @@ export class CameraTile {
     config,
     fetchImpl,
     sleep,
+    WebTransportClass = globalThis.WebTransport,
+    VideoDecoderClass = globalThis.VideoDecoder,
     now = () => performance.now(),
     onStats = null,
   }) {
@@ -37,6 +43,8 @@ export class CameraTile {
     this.config = config;
     this.fetch = fetchImpl;
     this.sleep = sleep;
+    this.WebTransportClass = WebTransportClass;
+    this.VideoDecoderClass = VideoDecoderClass;
     this.now = now;
     this.onStats = onStats;
 
@@ -53,6 +61,7 @@ export class CameraTile {
     };
     this.frameWindow = [];
     this.droppedFrames = 0;
+    this.moqPlayer = null;
   }
 
   async start(url) {
@@ -65,7 +74,13 @@ export class CameraTile {
     this.view.setState('loading', 'Đang mở…');
 
     try {
-      const sourceType = this.utils.detectSourceType(url);
+      const sourceType = isMoqUrl(url)
+        ? 'moq'
+        : this.utils.detectSourceType(url);
+      if (sourceType === 'moq') {
+        await this.runMoq(url);
+        return;
+      }
       const playbackUrl = await this.resolvePlaybackUrl(sourceType, url);
 
       const engine = await this.resolveEngine(sourceType, playbackUrl);
@@ -318,6 +333,58 @@ export class CameraTile {
     this.view.setState('idle', 'Kết thúc');
   }
 
+  async runMoq(url) {
+    this.view.showCanvas();
+    this.view.setEngine('moq');
+    this.engine = 'moq';
+
+    if (!this.decoder) {
+      let player = null;
+      this.decoder = this.createDecoder({
+        canvas: this.view.canvas,
+        onFrame: frame => {
+          this.stats.renderedFrames++;
+          this.stats.resolution = frame.width + 'x' + frame.height;
+          this.countFrame(false);
+          this.emitStats();
+        },
+        onError: error => player?.handleStreamingError(error),
+      });
+      player = new MoqPlayer({
+        canvas: this.view.canvas,
+        decoder: null,
+        renderer: null,
+        fetchImpl: this.fetch,
+        WebTransportClass: this.WebTransportClass,
+        VideoDecoderClass: this.VideoDecoderClass,
+        streamingHevcDecoder: this.decoder,
+        sleep: this.sleep,
+        targetFps: this.config.targetFps,
+        log: message => this.view.log(message),
+      });
+      this.moqPlayer = player;
+    }
+
+    if (!this.moqPlayer.isSupported()) {
+      throw new Error('Trình duyệt không hỗ trợ WebTransport');
+    }
+
+    try {
+      const codec = await this.moqPlayer.play(url);
+      this.view.setCodec(codec);
+      this.view.setState('ok', 'MoQ ' + codec);
+
+      while (!this.stopped && !this.moqPlayer.getError()) {
+        await this.sleep(100);
+      }
+      const error = this.moqPlayer.getError();
+      if (error && !this.stopped) throw error;
+    } catch (error) {
+      this.moqPlayer.stop();
+      throw error;
+    }
+  }
+
   // Rolling one-second window, so the reported fps reflects what the tile is
   // actually painting rather than the target.
   countFrame(increment = true) {
@@ -365,6 +432,7 @@ export class CameraTile {
 
   async stop() {
     this.stopped = true;
+    this.moqPlayer?.stop();
     this.nativePlayer.stop();
     this.decoder?.reset();
     while (this.running) await this.sleep(20);
@@ -373,6 +441,7 @@ export class CameraTile {
 
   destroy() {
     this.stopped = true;
+    this.moqPlayer?.stop();
     this.nativePlayer.stop();
     this.decoder?.destroy();
     this.decoder = null;
