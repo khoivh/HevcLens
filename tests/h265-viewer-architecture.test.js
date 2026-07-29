@@ -11,7 +11,7 @@ test('HTML loads compatibility libraries and one application module', () => {
 
   assert.match(html, /<script src="\/h265-viewer-utils\.js\?v=20260621-4"><\/script>/);
   assert.match(html, /<script src="\/static\/hls\/hls\.min\.js"><\/script>/);
-  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260724-libavcodec-6"><\/script>/);
+  assert.match(html, /<script type="module" src="\/js\/main\.mjs\?v=viewer-20260729-no-drop-1"><\/script>/);
   assert.equal(html.includes('/static/ffmpeg/ffmpeg.js'), false);
   assert.match(html, /<video id="nativeVideo"/);
   assert.match(html, /H264\/HEVC Camera Viewer/);
@@ -33,9 +33,10 @@ test('vendors the incremental libavcodec HEVC WASM decoder and worker', () => {
   const renderWorker = read('static/hevc-stream/hevc-render-worker.js');
   assert.match(decodeWorker, /libavcodec/);
   assert.match(decodeWorker, /hevc-render-worker/);
-  assert.match(renderWorker, /setInterval\(present/);
+  assert.match(renderWorker, /setTimeout\(/);
   assert.match(renderWorker, /INTERVAL_MS = 40/);
-  assert.match(renderWorker, /MAX_FRAMES = 6/);
+  assert.equal(renderWorker.includes('queue.shift());\n      queue.push'), false);
+  assert.equal(decodeWorker.includes('CAPTURE_INTERVAL_MS'), false);
   assert.match(read('js/streaming-hevc-decoder.mjs'), /feedAvcc/);
 });
 

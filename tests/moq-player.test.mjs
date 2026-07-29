@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  MoqPlayer,
   collectHevcParameters,
   encodeNamespaceForTest,
   encodeVarint,
@@ -90,4 +91,33 @@ test('builds an AVCDecoderConfigurationRecord from in-band SPS/PPS', () => {
   assert.equal(avcC[0], 1);
   assert.deepEqual(Array.from(avcC.slice(6, 8)), [0, sps.length]);
   assert.equal(avcC.at(-1), pps.at(-1));
+});
+
+test('waits for HEVC decoder capacity instead of dropping a busy GOP', async () => {
+  const feeds = [];
+  const player = new MoqPlayer({
+    canvas: null,
+    decoder: null,
+    renderer: null,
+    fetchImpl: null,
+    WebTransportClass: class {},
+    VideoDecoderClass: null,
+    streamingHevcDecoder: {
+      async feedAvccAsync(data, options) {
+        feeds.push({ data, options });
+        return true;
+      },
+    },
+    sleep: async () => {},
+  });
+  player.stopped = false;
+  const idr = avcc(new Uint8Array([19 << 1, 1]));
+  const delta = avcc(new Uint8Array([1 << 1, 1]));
+
+  await player.queueHevc(idr);
+  await player.queueHevc(delta);
+
+  assert.equal(feeds.length, 2);
+  assert.equal(feeds[1].data, delta);
+  assert.equal(feeds[1].options.isStopped(), false);
 });

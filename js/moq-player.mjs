@@ -248,7 +248,6 @@ export class MoqPlayer {
     this.hevcIndex = 0;
     this.hevcStarted = false;
     this.streamingFailed = false;
-    this.streamingDropUntilKeyframe = false;
     this.decodeChain = Promise.resolve();
   }
 
@@ -445,7 +444,7 @@ export class MoqPlayer {
         const subgroup = await this.readSubgroup(await this.nextUni());
         if (subgroup.trackAlias !== VIDEO_REQUEST_ID || this.paused) continue;
         if (/^avc3/i.test(this.codec)) this.decodeAvc(subgroup.data, subgroup.groupId);
-        else this.queueHevc(subgroup.data);
+        else await this.queueHevc(subgroup.data);
       }
     } catch (error) {
       if (!this.stopped) this.error = error;
@@ -497,31 +496,22 @@ export class MoqPlayer {
     }
   }
 
-  queueHevc(data) {
+  async queueHevc(data) {
     this.hevcParams = collectHevcParameters(data, this.hevcParams);
     const randomAccess = isHevcRandomAccess(data);
 
     if (this.streamingHevcDecoder && !this.streamingFailed) {
       if (!this.hevcStarted && !randomAccess) return;
-      if (randomAccess && this.streamingDropUntilKeyframe) {
-        this.hevcStarted = true;
-        this.streamingDropUntilKeyframe = false;
-        if (!this.streamingHevcDecoder.restartWithAvcc(data)) {
-          this.streamingDropUntilKeyframe = true;
-        } else {
-          this.log('HEVC decoder bắt lại từ keyframe mới sau quá tải', 'warn');
-        }
-        return;
-      }
       if (randomAccess) {
         this.hevcStarted = true;
-        this.streamingDropUntilKeyframe = false;
       }
-      if (this.streamingDropUntilKeyframe) return;
-      if (!this.streamingHevcDecoder.feedAvcc(data)) {
-        this.streamingDropUntilKeyframe = true;
-        this.log('HEVC streaming decoder quá tải — bỏ tới keyframe kế tiếp', 'warn');
-      }
+      // Apply backpressure to WebTransport instead of discarding the rest of
+      // the GOP whenever the WASM worker has a short decode burst. Keeping the
+      // subgroup read loop blocked here also bounds memory upstream.
+      await this.streamingHevcDecoder.feedAvccAsync(data, {
+        sleep: this.sleep,
+        isStopped: () => this.stopped || this.streamingFailed,
+      });
       return;
     }
 
@@ -570,6 +560,5 @@ export class MoqPlayer {
     this.hevcGop = [];
     this.hevcStarted = false;
     this.streamingFailed = false;
-    this.streamingDropUntilKeyframe = false;
   }
 }

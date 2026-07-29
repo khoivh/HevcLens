@@ -3,8 +3,8 @@ import { NativeMediaPlayer } from './native-media-player.mjs?v=viewer-20260724-l
 import { ViewerUI } from './ui.mjs?v=viewer-20260716-1';
 import { ViewerApp } from './viewer-app.mjs?v=viewer-20260724-libavcodec-6';
 import { WebRtcPlayer } from './webrtc-player.mjs?v=viewer-20260724-1';
-import { MoqPlayer } from './moq-player.mjs?v=viewer-20260724-libavcodec-3';
-import { StreamingHevcDecoder } from './streaming-hevc-decoder.mjs?v=viewer-20260724-libavcodec-3';
+import { MoqPlayer } from './moq-player.mjs?v=viewer-20260729-no-drop-1';
+import { StreamingHevcDecoder } from './streaming-hevc-decoder.mjs?v=viewer-20260729-no-drop-1';
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -32,7 +32,7 @@ window.addEventListener('load', () => {
   const streamingHevcDecoder = new StreamingHevcDecoder({
     WorkerClass: globalThis.Worker,
     canvas: ui.streamCanvas,
-    workerUrl: '/static/hevc-stream/hevc-stream-worker.js?v=libavcodec-5.1.4-8t-simd-1',
+    workerUrl: '/static/hevc-stream/hevc-stream-worker.js?v=libavcodec-5.1.4-no-drop-1',
     wasmBinaryUrl:
       window.location.origin +
       '/static/libavcodec/libavcodec.wasm?v=5.1.4-8t-simd-1',

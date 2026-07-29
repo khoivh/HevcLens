@@ -14,7 +14,8 @@
 - Seeks direct MP4 files by absolute time and resumes from the preceding random-access point (RAP).
 - Decodes at the source resolution and targets **25 FPS**.
 - Renders YUV420p directly with WebGL shaders, avoiding a full JavaScript RGBA conversion.
-- Keeps bounded packet and presentation queues for low-latency live playback.
+- Applies packet backpressure and keeps a short presentation jitter queue for
+  smooth, lossless live playback during transient decode/render bursts.
 - Runs without a build step or server-side media processing.
 
 ## Supported Inputs
@@ -154,9 +155,10 @@ Seeking recreates the MP4 parser, asks MP4Box for the nearest RAP at or before t
 
 ### Memory Management
 
-HEVC is decoded one access unit at a time. The decoder uses bounded backpressure,
-the presentation worker keeps at most six frames, and returned YUV buffers are
-reused instead of accumulating raw GOP output or temporary MEMFS files.
+HEVC is decoded one access unit at a time. The decoder applies bounded
+backpressure to its producer, the presentation worker absorbs short timing
+bursts without discarding decoded frames, and returned YUV buffers are reused
+instead of accumulating raw GOP output or temporary MEMFS files.
 4. Retries one MP4 GOP after `out of memory` or `memory access out of bounds` failures.
 
 ## Quick Start
