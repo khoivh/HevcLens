@@ -7,7 +7,7 @@ let currentFrame = null;
 const queue = [];
 const INTERVAL_MS = 40;
 const START_FRAMES = 3;
-const MAX_FRAMES = 6;
+let nextPresentationAt = 0;
 
 function compileShader(gl, type, source) {
   const shader = gl.createShader(type);
@@ -139,19 +139,35 @@ function present() {
   }
 }
 
+function schedulePresentation() {
+  const now = performance.now();
+  if (!nextPresentationAt) nextPresentationAt = now;
+  present();
+  nextPresentationAt += INTERVAL_MS;
+  // Compensate timer jitter instead of accumulating setInterval drift. If the
+  // worker was suspended, rebase the clock without throwing queued frames away.
+  if (nextPresentationAt < now - INTERVAL_MS) {
+    nextPresentationAt = now + INTERVAL_MS;
+  }
+  timer = setTimeout(
+    schedulePresentation,
+    Math.max(0, nextPresentationAt - performance.now()),
+  );
+}
+
 self.onmessage = event => {
   const message = event.data;
   try {
     if (message.type === 'init') {
       renderer = createRenderer(message.canvas);
-      timer = setInterval(present, INTERVAL_MS);
+      schedulePresentation();
     } else if (message.type === 'frame') {
-      if (queue.length >= MAX_FRAMES) sendBack('recycle', queue.shift());
       queue.push(message.frame);
     } else if (message.type === 'reset') {
       clearQueue();
+      nextPresentationAt = 0;
     } else if (message.type === 'destroy') {
-      clearInterval(timer);
+      clearTimeout(timer);
       clearQueue();
       self.close();
     }

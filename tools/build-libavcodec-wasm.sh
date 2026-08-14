@@ -38,8 +38,8 @@ cd "$build_dir"
   --enable-avutil \
   --enable-decoder=hevc \
   --enable-pthreads \
-  --extra-cflags="-O3 -pthread -msimd128" \
-  --extra-cxxflags="-O3 -pthread -msimd128"
+  --extra-cflags="-O3 -pthread" \
+  --extra-cxxflags="-O3 -pthread"
 
 emmake make -j"${LIBAVCODEC_BUILD_JOBS:-4}" \
   libavcodec/libavcodec.a libavutil/libavutil.a
@@ -51,7 +51,6 @@ emcc "$repo_dir/tools/libavcodec-wasm-wrapper.c" \
   -I"$build_dir" \
   -O3 \
   -pthread \
-  -msimd128 \
   -sUSE_PTHREADS=1 \
   -sPTHREAD_POOL_SIZE="$pthread_pool_size" \
   -sALLOW_MEMORY_GROWTH=0 \

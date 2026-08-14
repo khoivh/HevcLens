@@ -1,6 +1,6 @@
 import { GRID_CONFIG } from '../config.mjs?v=grid-20260715-19';
-import { StreamingHevcDecoder } from '../streaming-hevc-decoder.mjs?v=grid-libavcodec-1';
-import { GridApp } from './grid-app.mjs?v=grid-20260715-19';
+import { StreamingHevcDecoder } from '../streaming-hevc-decoder.mjs?v=viewer-20260729-no-drop-1';
+import { GridApp } from './grid-app.mjs?v=grid-20260731-mp4-probe-1';
 import { parseCameraLines } from './camera-source.mjs?v=grid-20260715-19';
 
 // The grid sizes itself to the URLs you paste; this is only the ceiling.
@@ -65,9 +65,9 @@ function boot(utils, webgl) {
     createDecoder: ({ canvas, onFrame, onError }) => new StreamingHevcDecoder({
       WorkerClass: globalThis.Worker,
       canvas,
-      workerUrl: '/static/hevc-stream/hevc-stream-worker.js?grid=1&v=grid-libavcodec-2',
+      workerUrl: '/static/hevc-stream/hevc-stream-worker.js?grid=1&v=grid-moq-no-drop-1',
       wasmBinaryUrl: window.location.origin +
-        '/static/libavcodec-grid/libavcodec.wasm?v=5.1.4-1t-64m-simd-1',
+        '/static/libavcodec-grid/libavcodec.wasm?v=5.1.4-1t-64m-nosimd-1',
       onFrame,
       onError,
       threads: 1,

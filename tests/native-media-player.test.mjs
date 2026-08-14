@@ -111,6 +111,7 @@ test('plays direct media, seeks, and clears the element on stop', async () => {
   const started = player.playDirect('https://camera/video.mp4');
 
   assert.equal(video.src, 'https://camera/video.mp4');
+  assert.equal(video.crossOrigin, 'anonymous');
   video.emit('loadedmetadata');
   await started;
   assert.equal(video.playCount, 1);

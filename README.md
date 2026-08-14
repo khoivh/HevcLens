@@ -2,7 +2,7 @@
 
 **HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 Media-over-QUIC, WebRTC, HLS, or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available. Both the single-camera and grid viewers send HEVC to persistent libavcodec WebAssembly decoders—no `ffmpeg.exec()` or `ffmpeg-core.wasm` runtime is required.
 
-> Browsers do not need native HEVC playback support. HevcLens demuxes containers with JavaScript/MP4Box, decodes HEVC with an eight-thread SIMD libavcodec WASM build, and renders YUV planes with WebGL.
+> Browsers do not need native HEVC playback support. HevcLens demuxes containers with JavaScript/MP4Box, decodes HEVC with an eight-thread libavcodec WASM build without SIMD, and renders YUV planes with WebGL.
 
 ## Features
 
@@ -14,14 +14,16 @@
 - Seeks direct MP4 files by absolute time and resumes from the preceding random-access point (RAP).
 - Decodes at the source resolution and targets **25 FPS**.
 - Renders YUV420p directly with WebGL shaders, avoiding a full JavaScript RGBA conversion.
-- Keeps bounded packet and presentation queues for low-latency live playback.
+- Applies packet backpressure and keeps a short presentation jitter queue for
+  smooth, lossless live playback during transient decode/render bursts.
 - Runs without a build step or server-side media processing.
 
 ## Supported Inputs
 
 ### Media-over-QUIC (MediaMTX)
 
-Paste the HTTPS MediaMTX MoQ reader-page URL:
+Paste the HTTPS MediaMTX MoQ reader-page URL into either the single viewer or
+one URL line in the grid viewer:
 
 ```text
 https://user:password@host:8892/camera/
@@ -154,9 +156,10 @@ Seeking recreates the MP4 parser, asks MP4Box for the nearest RAP at or before t
 
 ### Memory Management
 
-HEVC is decoded one access unit at a time. The decoder uses bounded backpressure,
-the presentation worker keeps at most six frames, and returned YUV buffers are
-reused instead of accumulating raw GOP output or temporary MEMFS files.
+HEVC is decoded one access unit at a time. The decoder applies bounded
+backpressure to its producer, the presentation worker absorbs short timing
+bursts without discarding decoded frames, and returned YUV buffers are reused
+instead of accumulating raw GOP output or temporary MEMFS files.
 4. Retries one MP4 GOP after `out of memory` or `memory access out of bounds` failures.
 
 ## Quick Start

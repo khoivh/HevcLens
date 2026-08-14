@@ -5,7 +5,7 @@ const gridRuntime = new URL(self.location.href).searchParams.has('grid');
 const moduleBaseUrl = gridRuntime
   ? '/static/libavcodec-grid/'
   : '/static/libavcodec/';
-importScripts(moduleBaseUrl + 'libavcodec.js?v=simd-2');
+importScripts(moduleBaseUrl + 'libavcodec.js?v=nosimd-1');
 
 if (self.name !== 'em-pthread') {
 
@@ -14,9 +14,7 @@ let decoder = 0;
 let api = null;
 let renderer = null;
 let rendererWorker = null;
-let lastCaptureAt = -Infinity;
 const framePool = [];
-const CAPTURE_INTERVAL_MS = 30;
 const MAX_BUFFER_FRAMES = 7;
 
 function copyPlane(pointer, width, height, strideBytes, bitDepth, reusable) {
@@ -85,10 +83,6 @@ function readFrame(reusable = null) {
 
 function recycleFrame(frame) {
   if (frame && framePool.length < MAX_BUFFER_FRAMES + 1) framePool.push(frame);
-}
-
-function resetCapture() {
-  lastCaptureAt = -Infinity;
 }
 
 function compileShader(gl, type, source) {
@@ -235,8 +229,6 @@ function drain() {
     if (result === 0) return;
     if (result < 0) throw new Error('libavcodec decode lỗi ' + result);
     try {
-      const now = performance.now();
-      if (now - lastCaptureAt < CAPTURE_INTERVAL_MS) continue;
       const frame = readFrame(framePool.pop());
       if (rendererWorker) {
         rendererWorker.postMessage(
@@ -249,7 +241,6 @@ function drain() {
           [frame.y.buffer, frame.u.buffer, frame.v.buffer],
         );
       }
-      lastCaptureAt = now;
     } finally {
       api.release(decoder);
     }
@@ -261,7 +252,7 @@ async function initialize(wasmBinaryUrl, canvas, threads = 8) {
     locateFile: path => path.endsWith('.wasm')
       ? wasmBinaryUrl
       : moduleBaseUrl + path,
-    mainScriptUrlOrBlob: moduleBaseUrl + 'libavcodec.js?v=simd-2',
+    mainScriptUrlOrBlob: moduleBaseUrl + 'libavcodec.js?v=nosimd-1',
     pthreadPoolSize: threads,
   });
   api = {
@@ -296,7 +287,7 @@ async function initialize(wasmBinaryUrl, canvas, threads = 8) {
   decoder = api.create(threads);
   if (!decoder) throw new Error('Không tạo được HEVC streaming decoder');
   if (canvas) {
-    rendererWorker = new Worker('/static/hevc-stream/hevc-render-worker.js?v=3');
+    rendererWorker = new Worker('/static/hevc-stream/hevc-render-worker.js?v=4');
     rendererWorker.onmessage = event => {
       const message = event.data;
       if (message.type === 'presented') {
@@ -324,7 +315,6 @@ self.onmessage = async event => {
     }
     if (message.type === 'reset') {
       if (decoder) api.reset(decoder);
-      resetCapture();
       rendererWorker?.postMessage({ type: 'reset' });
       self.postMessage({ type: 'ready' });
       return;
@@ -351,7 +341,6 @@ self.onmessage = async event => {
     if (message.type === 'destroy') {
       rendererWorker?.postMessage({ type: 'destroy' });
       rendererWorker?.terminate();
-      resetCapture();
       if (decoder) api.destroy(decoder);
       decoder = 0;
       self.close();
