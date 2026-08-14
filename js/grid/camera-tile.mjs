@@ -74,9 +74,7 @@ export class CameraTile {
     this.view.setState('loading', 'Đang mở…');
 
     try {
-      const sourceType = isMoqUrl(url)
-        ? 'moq'
-        : this.utils.detectSourceType(url);
+      const sourceType = await this.resolveSourceType(url);
       if (sourceType === 'moq') {
         await this.runMoq(url);
         return;
@@ -103,6 +101,58 @@ export class CameraTile {
       this.running = false;
       this.engine = null;
     }
+  }
+
+  async resolveSourceType(url) {
+    if (isMoqUrl(url)) return 'moq';
+    if (this.utils.hasExplicitMediaExtension?.(url)) {
+      return this.utils.detectSourceType(url);
+    }
+
+    const options = {
+      cache: 'no-store',
+      headers: { Range: 'bytes=0-0' },
+    };
+    try {
+      const response = await this.fetch(url, options);
+      const probed = this.utils.sourceTypeFromContentType?.(
+        response.headers?.get?.('Content-Type'),
+      );
+      if (probed) return probed;
+    } catch (_) {
+      // Cross-origin private camera endpoints are retried through our proxy.
+    }
+
+    const proxyUrl = this.browserMediaUrl(url);
+    if (proxyUrl !== url) {
+      try {
+        const response = await this.fetch(proxyUrl, options);
+        const probed = this.utils.sourceTypeFromContentType?.(
+          response.headers?.get?.('Content-Type'),
+        );
+        if (probed) return probed;
+      } catch (_) {
+        // Preserve the existing HLS fallback when neither probe is conclusive.
+      }
+    }
+    return this.utils.detectSourceType(url);
+  }
+
+  browserMediaUrl(value) {
+    if (!globalThis.location?.origin) return value;
+    let url;
+    try {
+      url = new URL(value);
+    } catch (_) {
+      return value;
+    }
+    const privateHost =
+      /^(?:localhost|127(?:\.\d+){3}|10(?:\.\d+){3}|192\.168(?:\.\d+){2})$/i
+        .test(url.hostname) ||
+      /^172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}$/.test(url.hostname);
+    if (!url.username && !privateHost) return value;
+    return globalThis.location.origin +
+      '/api/media-proxy?url=' + encodeURIComponent(value);
   }
 
   async resolvePlaybackUrl(sourceType, url) {

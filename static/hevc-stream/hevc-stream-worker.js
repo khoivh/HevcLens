@@ -5,7 +5,7 @@ const gridRuntime = new URL(self.location.href).searchParams.has('grid');
 const moduleBaseUrl = gridRuntime
   ? '/static/libavcodec-grid/'
   : '/static/libavcodec/';
-importScripts(moduleBaseUrl + 'libavcodec.js?v=simd-2');
+importScripts(moduleBaseUrl + 'libavcodec.js?v=nosimd-1');
 
 if (self.name !== 'em-pthread') {
 
@@ -252,7 +252,7 @@ async function initialize(wasmBinaryUrl, canvas, threads = 8) {
     locateFile: path => path.endsWith('.wasm')
       ? wasmBinaryUrl
       : moduleBaseUrl + path,
-    mainScriptUrlOrBlob: moduleBaseUrl + 'libavcodec.js?v=simd-2',
+    mainScriptUrlOrBlob: moduleBaseUrl + 'libavcodec.js?v=nosimd-1',
     pthreadPoolSize: threads,
   });
   api = {

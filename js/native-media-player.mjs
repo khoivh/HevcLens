@@ -25,13 +25,17 @@ export class NativeMediaPlayer {
   async playDirect(url) {
     this.stop();
     this.playbackError = null;
+    // The viewer runs under COEP=require-corp for threaded WASM. Cross-origin
+    // media must therefore be fetched in CORS mode instead of the default
+    // no-cors mode used by a video element without this attribute.
+    this.video.crossOrigin = 'anonymous';
 
     await new Promise((resolve, reject) => {
       this.pendingReject = reject;
       const onReady = async () => {
         this.clearMediaListeners();
         this.addMediaListener('error', () => {
-          this.playbackError = new Error('Trình duyệt không phát được nguồn media');
+          this.playbackError = this.createMediaError();
         });
         try {
           await this.video.play();
@@ -43,7 +47,7 @@ export class NativeMediaPlayer {
         }
       };
       const onError = () => {
-        this.playbackError = new Error('Trình duyệt không phát được nguồn media');
+        this.playbackError = this.createMediaError();
         this.clearMediaListeners();
         this.pendingReject = null;
         reject(this.playbackError);
@@ -54,6 +58,16 @@ export class NativeMediaPlayer {
       this.video.src = url;
       this.video.load();
     });
+  }
+
+  createMediaError() {
+    const mediaError = this.video.error;
+    if (!mediaError) return new Error('Trình duyệt không phát được nguồn media');
+    const detail = mediaError.message ? ': ' + mediaError.message : '';
+    return new Error(
+      'Trình duyệt không phát được nguồn media (MediaError ' +
+      mediaError.code + detail + ')',
+    );
   }
 
   async playHls(url, engine) {

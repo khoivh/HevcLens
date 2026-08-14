@@ -2,7 +2,7 @@
 
 **HevcLens** is a browser video viewer for H264/AVC and HEVC/H.265 Media-over-QUIC, WebRTC, HLS, or direct MP4 sources. H264 uses the browser media stack for hardware-accelerated playback when available. Both the single-camera and grid viewers send HEVC to persistent libavcodec WebAssembly decoders—no `ffmpeg.exec()` or `ffmpeg-core.wasm` runtime is required.
 
-> Browsers do not need native HEVC playback support. HevcLens demuxes containers with JavaScript/MP4Box, decodes HEVC with an eight-thread SIMD libavcodec WASM build, and renders YUV planes with WebGL.
+> Browsers do not need native HEVC playback support. HevcLens demuxes containers with JavaScript/MP4Box, decodes HEVC with an eight-thread libavcodec WASM build without SIMD, and renders YUV planes with WebGL.
 
 ## Features
 

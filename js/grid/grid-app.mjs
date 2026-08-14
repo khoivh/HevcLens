@@ -1,7 +1,7 @@
 // Orchestrates the camera grid: builds one tile per URL, owns the shared decoder
 // decoder factory and shared native renderer, and reports aggregate load.
 
-import { CameraTile } from './camera-tile.mjs?v=grid-20260729-moq-1';
+import { CameraTile } from './camera-tile.mjs?v=grid-20260731-mp4-probe-1';
 import { SharedYuvRenderer } from './shared-renderer.mjs?v=grid-20260715-19';
 import { TileView } from './tile-view.mjs?v=grid-20260715-19';
 import { NativeMediaPlayer } from '../native-media-player.mjs?v=grid-20260715-19';

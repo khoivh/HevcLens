@@ -35,7 +35,7 @@ window.addEventListener('load', () => {
     workerUrl: '/static/hevc-stream/hevc-stream-worker.js?v=libavcodec-5.1.4-no-drop-1',
     wasmBinaryUrl:
       window.location.origin +
-      '/static/libavcodec/libavcodec.wasm?v=5.1.4-8t-simd-1',
+      '/static/libavcodec/libavcodec.wasm?v=5.1.4-8t-nosimd-1',
     onFrame: () => {},
     onError: error => {
       ui.showCanvasOutput();

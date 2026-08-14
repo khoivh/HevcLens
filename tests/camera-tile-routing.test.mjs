@@ -4,7 +4,13 @@ import test from 'node:test';
 import { CameraTile } from '../js/grid/camera-tile.mjs';
 
 // A tile that records which playback path it took, without touching the network.
-function createTile({ sourceType, mp4Codec, hlsJsSupported = true, nativeHlsSupported = false }) {
+function createTile({
+  sourceType,
+  mp4Codec,
+  hlsJsSupported = true,
+  nativeHlsSupported = false,
+  fetchImpl = async () => { throw new Error('fetch không được gọi trong test'); },
+}) {
   const calls = [];
 
   const tile = new CameraTile({
@@ -28,9 +34,14 @@ function createTile({ sourceType, mp4Codec, hlsJsSupported = true, nativeHlsSupp
       isEnded: () => true,
       getError: () => null,
     },
-    utils: { detectSourceType: () => sourceType },
+    utils: {
+      detectSourceType: () => sourceType,
+      hasExplicitMediaExtension: url => /\.(?:mp4|m3u8)$/i.test(new URL(url).pathname),
+      sourceTypeFromContentType: contentType =>
+        String(contentType || '').toLowerCase().includes('mp4') ? 'mp4' : null,
+    },
     config: { targetFps: 25 },
-    fetchImpl: async () => { throw new Error('fetch không được gọi trong test'); },
+    fetchImpl,
     sleep: async () => {},
   });
 
@@ -48,6 +59,33 @@ function createTile({ sourceType, mp4Codec, hlsJsSupported = true, nativeHlsSupp
 
   return { tile, calls };
 }
+
+test('extensionless replay URL is probed and routed as MP4', async () => {
+  const fetchCalls = [];
+  const { tile, calls } = createTile({
+    sourceType: 'hls',
+    mp4Codec: 'hvc1.1.6.L120.90',
+    fetchImpl: async (url, options) => {
+      fetchCalls.push({ url, options });
+      return { headers: new Headers({ 'Content-Type': 'video/mp4' }) };
+    },
+  });
+  tile.createSource = () => ({
+    probeCodec: async () => 'hvc1.1.6.L120.90',
+  });
+
+  const url = 'https://192.168.105.18/gateway/events/id/replay';
+  await tile.start(url);
+
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].options.headers.Range, 'bytes=0-0');
+  assert.deepEqual(calls[0], {
+    path: 'libavcodec',
+    engine: 'libavcodec',
+    type: 'mp4',
+    url,
+  });
+});
 
 test('HLS with hls.js support takes the browser path, not libavcodec', async () => {
   // Regression: selectHlsPlaybackEngine returns 'hlsjs', not 'native'. Routing
